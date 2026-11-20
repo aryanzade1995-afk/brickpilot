@@ -8,6 +8,7 @@ import { Mesh, MeshStandardMaterial, ACESFilmicToneMapping, AgXToneMapping, PCFS
 import { prepareVillaScene } from '@/lib/three/prepareVillaScene.ts';
 import { FitAcceptedVilla } from '@/lib/three/SolarCamera.tsx';
 import { StudioReflections } from './StudioReflections.tsx';
+import { MASSING_ORBIT_MOTION, SmoothMassingZoom } from '@/lib/three/SmoothMassingZoom.tsx';
 import {MassingPerformance} from './MassingPerformance.tsx';
 import type { ReferenceGeometry } from '@/lib/reference/reconstruct.ts';
 const CAMERA = { position: [20, 14, -25] as [
@@ -75,12 +76,13 @@ function StudioBackground(){
     useEffect(()=>()=>texture.dispose(),[texture])
     return <primitive object={texture} attach="background"/>
 }
-export function VillaSceneCanvas({ children, onCreated, realistic=false,golden=false, background='studio',raytrace,dynamicShadows=false }: {
+export function VillaSceneCanvas({ children, onCreated, realistic=false,golden=false, background='studio',raytrace,dynamicShadows=false,massingSpan }: {
     children: ReactNode;
     onCreated?: (state: RootState) => void;
     realistic?: boolean;
     golden?: boolean;
     dynamicShadows?:boolean;
+    massingSpan?: number;
     background?: 'studio' | 'white';
     raytrace?:{revision:string;quality:RaytraceQuality;onStatus:(status:RaytraceStatus)=>void};
 }) {
@@ -88,7 +90,9 @@ export function VillaSceneCanvas({ children, onCreated, realistic=false,golden=f
  {!realistic&&(background==='white'?<color attach="background" args={['#ffffff']}/>:<StudioBackground/>)}<hemisphereLight args={['#e5efff','#b4a18b',realistic?.08:.65]}/>
  <directionalLight color={golden?'#ffd19c':'#fff2df'} position={golden?[35,12,-25]:[14, 24, -16]} intensity={realistic?(golden?1.2:2):(golden?2:2.5)} castShadow shadow-mapSize={[2048, 2048]} shadow-camera-left={-45} shadow-camera-right={45} shadow-camera-top={45} shadow-camera-bottom={-45} shadow-camera-far={150} shadow-bias={-.0002} shadow-normalBias={.025}/>
  <directionalLight color="#dce8ff" position={[-18,10,12]} intensity={realistic?.1:.65}/>
- <Suspense fallback={null}>{!realistic&&<StudioReflections />}{children}</Suspense><OrbitControls makeDefault minPolarAngle={0} maxPolarAngle={Math.PI / 2}/>
+ <Suspense fallback={null}>{!realistic&&<StudioReflections />}{children}</Suspense><OrbitControls makeDefault minPolarAngle={0} maxPolarAngle={Math.PI / 2}
+   {...(massingSpan ? { ...MASSING_ORBIT_MOTION, minDistance: Math.max(1, massingSpan * 0.12), maxDistance: Math.max(75, massingSpan * 4) } : {})}/>
+ {massingSpan && <SmoothMassingZoom/>}
  {realistic&&<MassingPerformance traffic={dynamicShadows} revision={raytrace?.revision} golden={golden}/>}
  {realistic&&raytrace&&<Suspense fallback={null}><MassingRaytracer revision={raytrace.revision} quality={raytrace.quality} golden={golden} onStatus={raytrace.onStatus}/></Suspense>}
  </Canvas></ModelBoundary>;

@@ -9,6 +9,7 @@ import * as THREE from 'three'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import { useStudio } from '@/state/studio.ts'
 import { MASSING_LABEL } from '@/lib/engine/index.ts'
+import { MASSING_ORBIT_MOTION, SmoothMassingZoom } from '@/lib/three/SmoothMassingZoom.tsx'
 import { buildDollhouse } from '@/lib/three/buildDollhouse.ts'
 import { furnishedDresser } from '@/lib/three/dressRoom.ts'
 import { DENSITIES, INTERIOR_STYLES, type InteriorConfiguration } from '@/lib/interior/preview.ts'
@@ -338,16 +339,16 @@ function CameraRig({
     onApplied()
   }, [pendingView, span, tx, ty, tz, camera, controls, onApplied])
 
-  return (
+  return <>
     <OrbitControls
       makeDefault
-      enableDamping
-      dampingFactor={0.1}
+      {...MASSING_ORBIT_MOTION}
       minDistance={span * 0.3}
       maxDistance={span * 7}
       maxPolarAngle={Math.PI / 2.05}
     />
-  )
+    <SmoothMassingZoom />
+  </>
 }
 
 function Panel({ title, children }: { title: string; children: React.ReactNode }) {
