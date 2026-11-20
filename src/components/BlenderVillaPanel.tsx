@@ -93,6 +93,8 @@ export function BlenderVillaPanel({ plan, autoGenerate = false, selectedSeed }: 
   const previewKey = selectedSeed === undefined ? '' : directionRenderKey(id, selectedSeed)
   const result = accepted?.planId === id && (selectedSeed === undefined || accepted.seed === selectedSeed) ? accepted : undefined
   const matchingFacade = result?.facadeSignature === facadeDesign.signature
+  const coastalRoofOutdated = !!result && brief.style.character === 'coastal-bungalow' && result.roofRevision !== COASTAL_ROOF_REVISION
+  const attemptedRoofUpgrade = useRef<string | null>(null)
   const solar = useSolarVillaEditor(plan, result?.seed)
   const preview = useBlender((s) => s.previews[previewKey])
   const error = useBlender((s) => s.error)
@@ -120,6 +122,12 @@ export function BlenderVillaPanel({ plan, autoGenerate = false, selectedSeed }: 
     // or replace the geometry pinned in Directions / the 2D plan.
     void ensureForPlan(finishedPlan, selectedSeed)
   }, [autoGenerate, jobBusy, job?.id, job?.status, previewBusy, finishedPlan, selectedSeed, ensureForPlan])
+  useEffect(() => {
+    if (!autoGenerate || !result || !coastalRoofOutdated || busy ||
+        attemptedRoofUpgrade.current === result.files.glb || (sourcePlanId === id && error)) return
+    attemptedRoofUpgrade.current = result.files.glb
+    void generate(finishedPlan, result.seed, result.quality, true)
+  }, [autoGenerate, result, coastalRoofOutdated, busy, sourcePlanId, id, error, generate, finishedPlan])
   return <section className="mt-5 border border-line p-4 md:p-6">
     <div className="flex flex-wrap items-center justify-between gap-4">
       <div><h2 className="font-display text-xl">{translateUi("Blender architectural design")}</h2></div>
@@ -141,7 +149,7 @@ export function BlenderVillaPanel({ plan, autoGenerate = false, selectedSeed }: 
     {!busy && (!result || sourcePlanId === id && error) && <button type="button" onClick={() => void generate(finishedPlan, result?.seed ?? selectedSeed ?? plan.dna.seed, quality, true)}
       className="mt-3 border border-line px-4 py-2 text-sm">{translateUi('Retry 3D model')}</button>}
     {result && <>
-      {(result.geometryRevision !== WALKTHROUGH_ACCESS_REVISION || brief.style.character==='coastal-bungalow'&&result.roofRevision!==COASTAL_ROOF_REVISION) && <div className="mt-4 flex flex-wrap items-center gap-3 border border-line bg-bg-inset p-3"><p className="flex-1 text-xs text-ink-dim">{translateUi(brief.style.character==='coastal-bungalow'?'Update this villa with a continuous coastal roof.':'Update terrace walls and floor edges on this same villa.')}</p><button type="button" disabled={busy} onClick={() => void generate(finishedPlan, result.seed, quality, true)} className="min-h-11 border border-line bg-accent px-4 text-xs text-bg disabled:opacity-50">{translateUi(busy ? 'Updating Blender villa…' : 'Update 3D model')}</button></div>}
+      {(result.geometryRevision !== WALKTHROUGH_ACCESS_REVISION || coastalRoofOutdated) && <div className="mt-4 flex flex-wrap items-center gap-3 border border-line bg-bg-inset p-3"><p className="flex-1 text-xs text-ink-dim">{translateUi(brief.style.character==='coastal-bungalow'?'Update this villa with a tiled coastal hip roof.':'Update terrace walls and floor edges on this same villa.')}</p><button type="button" disabled={busy} onClick={() => void generate(finishedPlan, result.seed, quality, true)} className="min-h-11 border border-line bg-accent px-4 text-xs text-bg disabled:opacity-50">{translateUi(busy ? 'Updating Blender villa…' : 'Update 3D model')}</button></div>}
        {isModernStyle(facadeSettings.facadeStyle)&&matchingFacade&&<details className="mt-3 text-sm"><summary className="cursor-pointer">Rendered elevations</summary><div className="mt-2 grid gap-3 sm:grid-cols-2">{(['front','hero'] as const).map(view=><a key={view} href={result.files[view]}><img loading="lazy" src={result.files[view]} alt={view==='front'?'Front elevation':'Three-quarter exterior'}/></a>)}</div></details>}
       {result.finishSignature !== signature && <p className="mt-3 text-sm text-ink-dim">{translateUi("Updating selected finishes on this same design…")}</p>}
       <p className="mt-4 font-mono text-xs text-ink-dim">{translateUi("Visualisation · Blender · Seed ")}{translateUi(result.seed)} · {translateUi(result.family.replaceAll('_', ' '))} · {translateUi(result.quality === 'final' ? 'Final render' : 'Preview')}</p>

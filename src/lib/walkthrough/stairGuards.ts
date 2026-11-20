@@ -17,9 +17,10 @@ function beam(from: V3, to: V3, width: number): V3[] {
   return [from,to].flatMap(p=>[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>p.map((x,i)=>x+width/2*(a*u[i]+b*v[i])) as V3))
 }
 
-export function createStairGuards(building: BuildingModel) {
+export function createStairGuards(building: BuildingModel, excludedFloorId?: string) {
   const parts: StairGuardPart[]=[], issues: {stairId:string; message:string}[]=[]
   for(const stair of building.stairs) {
+    if(stair.floorId===excludedFloorId)continue
     const floor=building.floors.find(f=>f.id===stair.floorId)
     try {
       if(!floor || !stair.startSide || !building.quantityRules?.stairs)throw new Error('Stair source dimensions are incomplete.')

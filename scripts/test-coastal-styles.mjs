@@ -21,7 +21,18 @@ test('both coastal styles generate valid 18x24 plans and exportable distinct roo
   assert.equal(a.facadeGrammar.status,'valid')
   assert.equal(a.villaDesignDNA.roofType,character==='coastal-bungalow'?'hip':'flat-terrace')
   if(character==='coastal-bungalow'){
-   assert.equal(a.coastalRoof.revision,'coastal-roof-union-v1')
+   assert.equal(a.coastalRoof.revision,'coastal-tiled-hip-v2')
+   assert.equal(a.roofAccess,null)
+   assert.ok(a.stairGuards.parts.length)
+   assert.ok(a.stairGuards.parts.every(p=>p.floorId!==a.coastalRoof.sourceFloorId))
+   const box=a.buildingModel.plot.buildable
+   assert.ok(a.coastalRoof.regions.every(r=>r.x>=box.x&&r.y>=box.y&&r.x+r.w<=box.x+box.w&&r.y+r.h<=box.y+box.h))
+   const floor=a.buildingModel.floors.at(-1)
+   assert.ok(a.coastalRoof.regions.some(r=>!floor.footprint.some(p=>r.x>=p.x&&r.y>=p.y&&r.x+r.w<=p.x+p.w&&r.y+r.h<=p.y+p.h)))
+   for(const stair of a.buildingModel.stairs.filter(s=>s.floorId===floor.id)){
+    const {x,y,w,h}=stair.rect
+    assert.ok(a.coastalRoof.regions.some(r=>r.x<=x+w/2&&r.x+r.w>=x+w/2&&r.y<=y+h/2&&r.y+r.h>=y+h/2))
+   }
    assert.equal(new Set(a.massingModel.masses.filter(m=>m.usage==='roof').map(m=>m.height)).size,1)
    for(const r of a.coastalRoof.regions)for(const hole of a.coastalRoof.holes)
     assert.ok(Math.min(r.x+r.w,hole.x+hole.w)<=Math.max(r.x,hole.x)||Math.min(r.y+r.h,hole.y+hole.h)<=Math.max(r.y,hole.y))

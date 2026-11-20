@@ -19,6 +19,9 @@ class ContinuousCoastalRoof(unittest.TestCase):
         self.check_mesh(self.roof([{'x':0,'y':0,'w':5000,'h':6000},{'x':5000,'y':0,'w':5000,'h':12000},{'x':0,'y':6000,'w':5000,'h':6000}]),120000000)
     def test_courtyard_void_stays_open(self):
         self.check_mesh(self.roof([{'x':0,'y':0,'w':3000,'h':12000},{'x':7000,'y':0,'w':3000,'h':12000},{'x':3000,'y':0,'w':4000,'h':4000},{'x':3000,'y':8000,'w':4000,'h':4000}]),104000000)
+    def test_clipped_eaves_follow_a_stepped_outline(self):
+        self.check_mesh(self.roof([{'x':0,'y':0,'w':7000,'h':12000},
+                                   {'x':6300,'y':5100,'w':3700,'h':6900}]),104700000)
     def test_overlapping_source_regions_are_unioned_once(self):
         self.check_mesh(self.roof([{'x':0,'y':0,'w':10000,'h':12000},{'x':2000,'y':2000,'w':6000,'h':6000}]),120000000)
 

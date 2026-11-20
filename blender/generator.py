@@ -153,7 +153,8 @@ def create_scene(payload, visualization=None):
             customized = any(unit["category"] == "BALCONY" and room["semanticId"] in unit["sourceRoomIds"] for unit in assemblies)
             balcony_floor={**by_floor[room['floorId']], 'setbackBalconies':[r for r in building['rooms'] if r['floorId']==room['floorId'] and r['id'].startswith('balconySetback')]}
             create_balcony(scene, room, balcony_floor, terrace_mass, building["doors"], with_railing=not customized)
-    create_roof_services(scene, building, payload.get("roofAccess"))
+    if not continuous_roof:
+        create_roof_services(scene, building, payload.get("roofAccess"))
     # Replay canonical shaft-edge casings; retain the service void behind them.
     from mathutils import Vector
     bpy.context.view_layer.update()
@@ -170,7 +171,8 @@ def create_scene(payload, visualization=None):
             scene.box(closure['id'],'ROOF',b['x']+b['w']/2,b['y']+b['d']/2,b['z'],b['w'],b['d'],b['h'],'wall',closure['sourceId'],bevel=0)
     create_stair_guards(scene, payload)
     create_plumbing(scene, payload)
-    create_terrace_objects(scene, building, payload.get("roofAccess"))
+    if not continuous_roof:
+        create_terrace_objects(scene, building, payload.get("roofAccess"))
     # car porch / verandah roofs (a balcony where the upper floor opens onto
     # them), the parked car and a deck round the pool
     covered = create_covered_outdoor(scene, building, massing, facade)

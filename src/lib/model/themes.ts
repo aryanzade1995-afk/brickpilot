@@ -213,7 +213,7 @@ export const THEMES: Record<Character, ThemeDef> = {
   'coastal-bungalow': theme('coastal-bungalow','Coastal Bungalow',
     'Lime-plaster walls, terracotta hip roofs and a deep timber-shaded verandah.',
     'Photorealistic architectural concept of a Konkan Goan coastal bungalow. Off-white lime-plaster walls over a modest laterite plinth, low terracotta Mangalore-tile hip roofs with deep eaves, a shaded verandah on tapered plaster columns, baluster railings, timber shuttered windows and a central teak entrance. Soft coastal daylight, tropical planting and a low compound wall.',
-    {roofBias:'pitched',roof:{style:'pitched',pitchDeg:28,eaveMm:1000,parapetMm:0,thickMm:180},
+    {roofBias:'pitched',roof:{style:'pitched',pitchDeg:34,eaveMm:630,parapetMm:0,thickMm:135},
      windows:{widthMm:1800,sillMm:750,headMm:2300,mullionMm:2500,groupMm:900},
      massing:{plinthProjMm:180,chajjaMm:650,stringCourseMm:70},accents:{railStyle:'baluster',cladWidthMm:1500},
      verandah:{depthMm:2000,wrapCourt:false},columns:{style:'tapered',sizeMm:280},
