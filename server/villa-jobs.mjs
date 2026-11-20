@@ -22,7 +22,7 @@ const publicJob = (job) => {
     solarVisualSignature: job.result.solarVisualSignature, roofSignature: job.result.roofSignature,
     panelCount: job.result.panelCount, capacityKwp: job.result.capacityKwp,
     seed: job.result.seed, requestedSeed: job.result.requestedSeed, planId: job.result.planId,
-    facadeConfiguration:job.result.facadeConfiguration, facadeSignature:job.result.facadeSignature, roofRevision:job.result.roofRevision, geometryRevision: job.result.geometryRevision, finishSignature: job.result.finishSignature, family: job.result.family, hero: job.result.hero, roofline: job.result.roofline, quality: job.result.quality,
+    reusedFacadeBase:job.result.reusedFacadeBase, facadeConfiguration:job.result.facadeConfiguration, facadeSignature:job.result.facadeSignature, roofRevision:job.result.roofRevision, geometryRevision: job.result.geometryRevision, finishSignature: job.result.finishSignature, family: job.result.family, hero: job.result.hero, roofline: job.result.roofline, quality: job.result.quality,
     warnings: job.result.warnings, files: Object.fromEntries(job.result.files.map((file) =>
       [file === 'solar-layout.json' ? 'solarLayout' : extname(file) === '.blend' ? 'blend' : extname(file) === '.glb' ? 'glb' : file.match(/_(hero|front|aerial)\.png$/)[1],
         `/api/villas/${job.id}/files/${file}${job.result.roofRevision?`?roof=${encodeURIComponent(job.result.roofRevision)}`:''}`])) }
@@ -161,7 +161,7 @@ export async function handleVillaRequest(req, res, readJson) {
       // exact: render this seed as given (a Directions preview must show the
       // direction the user sees, not a retried look-alike)
       await writeFile(resolve(directory, 'request.json'), JSON.stringify({ plan: request.plan, seed: request.seed, quality: request.quality ?? 'preview',
-        ...(request.exact === true ? { exact: true } : {}),...(request.directionPreview===true?{directionPreview:true}:{}) }))
+        ...(request.exact === true ? { exact: true, ...(UUID.test(request.facadeBaseJobId ?? '') ? { facadeBaseJobId: request.facadeBaseJobId } : {}) } : {}),...(request.directionPreview===true?{directionPreview:true}:{}) }))
       const job = { id, directory, status: 'queued', phase: 'Waiting to generate', seed: request.seed, debug: [] }
       await writeFile(resolve(directory, 'status.json'), JSON.stringify(job))
       jobs.set(id, job); queue.push(job)
@@ -195,7 +195,7 @@ export async function handleVillaRequest(req, res, readJson) {
             let owner
             try { owner = JSON.parse(await readFile(resolve(PROJECT_ROOT, 'output/villa-production-history.json.lock'), 'utf8')) } catch { /* Not active. */ }
             let alive = false
-            if (['solar-replay','direction-image'].includes(job.mode) && Number.isInteger(job.workerPid)) {
+            if (['solar-replay','direction-image','facade-replay'].includes(job.mode) && Number.isInteger(job.workerPid)) {
               try { process.kill(job.workerPid, 0); alive = true } catch { /* Interrupted solar replay. */ }
             } else if (owner?.directory === directory && Number.isInteger(owner.pid)) {
               try { process.kill(owner.pid, 0); alive = true } catch { /* Interrupted by a restart. */ }

@@ -10,10 +10,10 @@ export const FACADE_DESIGNS = [
 export const MODERN_STYLES = ['cantilever_modern', 'vertical_fins_modern', 'curved_modern', 'asymmetric_roof_modern'] as const
 export type ModernStyle = typeof MODERN_STYLES[number]
 export const MODERN_DESIGNS: Record<ModernStyle, {name:string; description:string}> = {
- cantilever_modern: {name:'Cantilever Modern', description:'Deep projecting frames give the upper floor a floating edge.'},
+ cantilever_modern: {name:'Cantilever Modern', description:'Deep projecting frames wrap usable balconies and give the upper floor a floating edge.'},
  vertical_fins_modern: {name:'Vertical Fins Modern', description:'Closely spaced timber blades shade the wall beside the glazing.'},
  curved_modern: {name:'Curved Modern', description:'Rounded balcony fronts and curved canopies soften the silhouette.'},
- asymmetric_roof_modern: {name:'Asymmetric Roof Modern', description:'A sloping roof over the stair enclosure rises above the terrace.'},
+ asymmetric_roof_modern: {name:'Asymmetric Roof Modern', description:'A sloping roof shelters the upper balcony where the plan has room.'},
 }
 export const isModernStyle = (style?:string): style is ModernStyle => MODERN_STYLES.some(id=>id===style)
 export const facadeDesignSchema=z.object({

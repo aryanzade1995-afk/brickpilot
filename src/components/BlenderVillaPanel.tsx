@@ -124,7 +124,7 @@ export function BlenderVillaPanel({ plan, autoGenerate = false, selectedSeed }: 
     <div className="flex flex-wrap items-center justify-between gap-4">
       <div><h2 className="font-display text-xl">{translateUi("Blender architectural design")}</h2></div>
     </div>
-    <FacadeDesignControls modern={brief.style.character==='modern-box'} value={facadeSettings} model={facadeDesign} onChange={setFacadeDesign} onRender={()=>void generate(finishedPlan,result?.seed??selectedSeed??plan.dna.seed,quality,true)} busy={busy} rendered={matchingFacade}/>
+    <FacadeDesignControls modern={brief.style.character==='modern-box'} value={facadeSettings} model={facadeDesign} onChange={setFacadeDesign} onRender={()=>void generate(finishedPlan,result?.seed??selectedSeed??plan.dna.seed,quality,true,result?.jobId)} busy={busy} rendered={matchingFacade}/>
     {previewBusy && <RenderProgress progress={preview!.progress} label={preview!.phase} />}
     {previewBusy && !preview!.phase.includes('Set BLENDER_BIN') && <p role="status" className="mt-4 text-sm text-ink-dim">{translateUi("Preparing your selected direction: ")}{translateUi(preview!.phase)}{translateUi(". The same villa will appear here when ready.")}</p>}
     {displayJob && jobBusy && !previewBusy && <RenderProgress progress={displayJob.progress} label={displayJob.phase} />}

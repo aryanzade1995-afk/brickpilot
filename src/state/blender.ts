@@ -9,6 +9,7 @@ import { validate } from '@/lib/rules/index.ts'
 export type BlenderResult = {
   facadeConfiguration?: import('../lib/model/facadeDesign.ts').FacadeDesign
   facadeSignature?: string
+  jobId?: string
   seed: number; requestedSeed: number; planId: string; family: string; hero: string; roofline: string
   finishSignature?: string; quality: 'preview' | 'final'; warnings: string[]
   roofRevision?:string; geometryRevision?: string
@@ -27,7 +28,7 @@ type State = {
   previews: Record<string, Preview>
   /** Carry a card's existing render/job into the pinned workspace without submitting a job. */
   selectDirection: (plan: Design, seed: number) => void
-  generate: (plan: Design, seed: number, quality?: 'preview' | 'final', exact?: boolean) => Promise<void>
+  generate: (plan: Design, seed: number, quality?: 'preview' | 'final', exact?: boolean, facadeBaseJobId?: string) => Promise<void>
   ensureForPlan: (plan: Design, preferredSeed?: number) => Promise<void>
   /** render each direction exactly as shown (its own seed, no look-alike retries) */
   previewDirections: (items: { plan: Design; seed: number }[], retryFailed?: boolean) => Promise<void>
@@ -283,14 +284,14 @@ export const useBlender = create<State>()(persist((set, get) => {
           job: { id: '', status: 'failed', phase: 'Generation unavailable', debug: [] } })
       } finally { starting.delete(id) }
     },
-    generate: async (plan, seed, quality = 'preview', exact = false) => {
+    generate: async (plan, seed, quality = 'preview', exact = false, facadeBaseJobId) => {
       if (polling || active(get().job)) return
       const sourcePlanId = createBuildingModel(plan).planId
       if (!validate(plan).hardChecksPass) { set({ sourcePlanId, error: 'Fix the 2D plan checks before generating the 3D model.' }); return }
       set({ error: null, sourcePlanId, job: { id: '', planId:sourcePlanId, status: 'submitting', phase: 'Starting generation', debug: [] } })
       try {
         const job = await readResponse(await fetch('/api/villas', { method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ plan, seed, quality, ...(exact ? { exact: true } : {}) }) }))
+          body: JSON.stringify({ plan, seed, quality, ...(exact ? { exact: true, facadeBaseJobId } : {}) }) }))
         set({ job: { ...job, planId:sourcePlanId, ...(exact ? { expectedSeed: seed } : {}) } }); await poll()
       } catch (error) { set({ error: error instanceof Error ? error.message : 'Could not start generation',
         job: get().job ? { ...get().job!, status: 'failed' } : null }) }

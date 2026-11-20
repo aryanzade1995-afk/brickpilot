@@ -1,5 +1,5 @@
 import {roofAccess} from '../../walkthrough/openingAssemblies.ts'
-import {rectUnionEdges} from '../../geometry.ts'
+import {rectUnionEdges, sharedEdge, type Rect} from '../../geometry.ts'
 import {isModernStyle, type ModernStyle} from '../../model/facadeDesign.ts'
 import type {BuildingModel} from '../buildingModel.ts'
 import type {FacadeZone} from './proceduralTypes.ts'
@@ -22,6 +22,10 @@ export type FacadePart={id:string;zoneId:string;floorId:string;side:FacadeZone['
 export type FacadeVariation={version:1;signature:string;sourcePlanId:string;configuration:FacadeDesign;
  styles?:FacadeRecipe[];
  parts:FacadePart[];notes:string[];materials:Record<string,{color:string;roughness:number;metalness:number;texture?:string;tileSizeM:number}>}
+const accessibleBalconies=(building:BuildingModel,floorId:string)=>building.rooms.filter(room=>
+ room.floorId===floorId&&room.outdoor&&room.id.startsWith('balcony')&&
+ building.doors.some(door=>door.floorId===floorId&&door.rooms?.includes(room.id)))
+
 const clamp=(v:number,a:number,b:number)=>Math.max(a,Math.min(b,v))
 const hit=(a:FacadePart['bounds'],b:FacadePart['bounds'])=>Math.min(a.x+a.w,b.x+b.w)>Math.max(a.x,b.x)+1&&Math.min(a.y+a.d,b.y+b.d)>Math.max(a.y,b.y)+1&&Math.min(a.z+a.h,b.z+b.h)>Math.max(a.z,b.z)+1
 export function facadeOpeningKeepouts(b:BuildingModel):FacadePart['bounds'][] {
@@ -120,7 +124,11 @@ export function generateFacadeVariation(b:BuildingModel,zones:FacadeZone[],input
     if(f.level===0 && b.floors.length>1)break
     const projection=Math.min(room-face-12, 1050+amount*500)
     const edge=200+amount*100
-    if(projection<250)break
+    if(projection<250){
+     skin(start,width,Z+H-edge,edge,depth,roles.wall)
+     for(const pier of piers.slice(0,2))add(zone,pier.x,pier.y,Math.min(150,pier.w),pier.h,depth,roles.wall)
+     break
+    }
     band(Z+H-edge,edge,roles.wall,projection)
     band(Z,edge,roles.wall,projection)
     // Jambs meet both horizontal members at their ends, clear of glazing.
@@ -141,7 +149,7 @@ export function generateFacadeVariation(b:BuildingModel,zones:FacadeZone[],input
    }
    case 'curved_modern': {
     const d=Math.min(room-face-12,width*.37,1350+amount*480)
-    if(d<180)break
+    if(d<30)break
     const h=260+amount*120
     add(zone,start,Z+H-h,width,h,d,roles.wall,0,roundedNose(width,d), 'plan')
     break
@@ -228,30 +236,79 @@ export function generateFacadeVariation(b:BuildingModel,zones:FacadeZone[],input
     break
   }
  }
- if(style==='curved_modern'){
+ if(style==='curved_modern'||style==='cantilever_modern'){
   let balconies=0
   for(const floor of b.floors){
-   const rooms=b.rooms.filter(r=>r.floorId===floor.id&&r.outdoor&&r.id.startsWith('balcony')&&b.doors.some(d=>d.floorId===floor.id&&d.rooms?.includes(r.id)))
+   const rooms=accessibleBalconies(b,floor.id)
    for(const edge of rectUnionEdges(rooms.map(r=>r.rect))){
     const horizontal=edge.side==='N'||edge.side==='S'
     const start=horizontal?edge.a.x:edge.a.y, end=horizontal?edge.b.x:edge.b.y
     const width=end-start, fixed=horizontal?edge.a.y:edge.a.x
     if(width<1500)continue
-    const depth=Math.min(520,width*.16)
+    const remaining=edge.side==='N'?fixed-env.y:edge.side==='S'?env.y+env.h-fixed:edge.side==='W'?fixed-env.x:env.x+env.w-fixed
+    const depth=Math.min(remaining,520,width*.16)
+    if(depth<30)continue
     const zone:FacadeZone={id:`balcony-edge:${floor.id}:${edge.side}:${start}:${fixed}`,kind:'ROOFLINE',floorId:floor.id,wallId:null,hostMassIds:[],roomId:null,side:edge.side,fixedMm:fixed,startMm:start,endMm:end,elevationMm:floor.elevationMm,heightMm:floor.heightMm,openingIds:[]}
     const count=parts.length
     // A solid curved upstand is seated against the outside of the balcony slab.
     // Existing access, the load-bearing slab, and the original guard are preserved.
-    add(zone,start,floor.elevationMm-140,width,590,depth,roles.wall,0,roundedNose(width,depth),'plan')
+    if(style==='curved_modern')add(zone,start,floor.elevationMm-140,width,590,depth,roles.wall,0,roundedNose(width,depth),'plan')
+    else add(zone,start,floor.elevationMm-(floor.slabThicknessMm??150),width,225,depth,roles.wall)
     if(parts.length>count)balconies++
    }
   }
-  if(!balconies)notes.push('No clear balcony edge; curved shading follows the available exterior walls.')
+  if(style==='curved_modern'&&!balconies)notes.push('No clear balcony edge. Curved shading follows the available exterior walls.')
+  if(style==='cantilever_modern'&&balconies)notes.push('The projecting façade wraps existing walk-out balconies and keeps their doors and guards.')
  }
  if(style==='asymmetric_roof_modern'){
   const access=roofAccess(b), top=b.floors.at(-1)!
   const count=parts.length
-  if(access){
+  // Prefer roofing an already accessible balcony beside the upper roof.
+  // The slope drains toward its exposed edge and keeps the terrace deck free.
+  for(const balcony of accessibleBalconies(b,top.id)){
+   const host=b.rooms.find(room=>room.floorId===top.id&&!room.outdoor&&
+    b.doors.some(door=>door.floorId===top.id&&door.rooms?.includes(balcony.id)&&door.rooms.includes(room.id))&&
+    (sharedEdge(balcony.rect,room.rect)?.length??0)>=1800)
+   if(!host)continue
+   const shared=sharedEdge(balcony.rect,host.rect)!
+   const rect=balcony.rect
+   const {a, b: end}=shared.seg
+   const alongX=shared.side==='N'||shared.side==='S'
+   const hostAtMin=shared.side==='N'||shared.side==='W'
+   const wall=b.walls.find(w=>w.floorId===top.id&&w.kind==='exterior'&&w.rooms?.includes(host.id)&&
+    (alongX?Math.abs(w.a.y-a.y)<=2&&Math.abs(w.b.y-a.y)<=2:Math.abs(w.a.x-a.x)<=2&&Math.abs(w.b.x-a.x)<=2))
+   if(!wall)continue
+   const outset=wall.thickness/2, roofZ=top.elevationMm+top.heightMm
+   const low=roofZ+180, rise=760+400*amount, thickness=130
+   const span=Math.min(alongX?rect.w:rect.h,shared.length)
+   const depth=(alongX?rect.h:rect.w)-outset
+   if(span<1800||depth<900)continue
+   const lateral=alongX?Math.min(a.x,end.x):Math.min(a.y,end.y)
+   const outward=alongX?rect.y+rect.h:rect.x+rect.w
+   const slopeStart=hostAtMin?(alongX?rect.y:rect.x)+outset:outward-outset-depth
+   const roofArea:Rect=alongX?{x:lateral,y:slopeStart,w:span,h:depth}:{x:slopeStart,y:lateral,w:depth,h:span}
+   const zone:FacadeZone={id:'roof:balcony',kind:'ROOFLINE',floorId:top.id,wallId:null,hostMassIds:[],roomId:balcony.id,
+    side:alongX?'E':'S',fixedMm:lateral,startMm:slopeStart,endMm:slopeStart+depth,elevationMm:top.elevationMm,heightMm:rise+thickness,openingIds:[]}
+   if(b.modernComposition?.canopies.some(canopy=>canopy.floorId===top.id&&canopy.bottomMm+canopy.thicknessMm>roofZ&&
+    hit({x:roofArea.x,y:roofArea.y,z:roofZ,w:roofArea.w,d:roofArea.h,h:rise+thickness},
+     {x:canopy.rect.x,y:canopy.rect.y,z:canopy.bottomMm,w:canopy.rect.w,d:canopy.rect.h,h:canopy.thicknessMm})))continue
+   const left=hostAtMin?rise:0,right=hostAtMin?0:rise
+   add(zone,slopeStart,low,depth,rise+thickness,span,roles.metal,0,[[0,left],[depth,right],[depth,right+thickness],[0,left+thickness]])
+   if(parts.length===count)continue
+   const seat:FacadeZone={...zone,id:'roof:balcony-seat',side:alongX?(hostAtMin?'S':'N'):(hostAtMin?'E':'W'),
+    fixedMm:hostAtMin?slopeStart:slopeStart+depth,startMm:lateral,endMm:lateral+span}
+   // Seat the high end on the adjoining wall face. The pitch begins at its outer edge.
+   seat.fixedMm+=hostAtMin?-100:100
+   add(seat,lateral,roofZ,span,low+rise+thickness-roofZ,100,roles.wall)
+   if(parts.length===count+2){
+    const drip=hostAtMin?slopeStart+depth-70:slopeStart
+    add({...zone,id:'roof:balcony-drip'},drip,low-90,70,90,span,roles.metal)
+    break
+   }
+   parts.pop()
+  }
+  const balconyRoof=parts.length>count
+  if(!balconyRoof&&access){
    const cap=access.cap
    // The roof build-up bears continuously on the stair enclosure deck. Run
    // the fall perpendicular to its door, away from the exit landing.
@@ -264,7 +321,8 @@ export function generateFacadeVariation(b:BuildingModel,zones:FacadeZone[],input
    add(zone,u,cap.z+cap.h,w,rise,d,roles.wall,0,[[0,0],[w,0],[w,drainsPositive?low:rise],[0,drainsPositive?rise:low]])
    add(zone,u,cap.z+cap.h+low,w,rise-low+55,d,roles.metal,0,[[0,drainsPositive?rise-low:0],[w,drainsPositive?0:rise-low],[w,drainsPositive?55:rise-low+55],[0,drainsPositive?rise-low+55:55]])
   }
-  notes.push(parts.length>count?'Pitched stair roof above the existing deck. Confirm low-edge drainage, flashing and waterproofing before construction.':'No compatible roof-access enclosure. Only folded exterior eaves are available on this plan.')
+  notes.push(balconyRoof?'A sloping roof shelters the existing upper balcony and drains toward its outer edge.':
+   parts.length>count?'The pitched stair roof keeps the roof access and open terrace.':'No compatible roof bay. Folded eaves carry the asymmetric roof style on this plan.')
  }
  if(style==='D09'&&covered?.sourcePlanId===b.planId){
   const ground=b.floors[0]
@@ -278,7 +336,7 @@ export function generateFacadeVariation(b:BuildingModel,zones:FacadeZone[],input
  }
  if(style==='D05'&&!b.rooms.some(r=>r.outdoor&&r.id.startsWith('balcony')))notes.push('No balcony in this plan; garden detailing is adapted to wall-mounted timber shading.')
  if(style==='D09')notes.push(b.rooms.some(r=>r.id==='parking')?'Canopy detailing complements the existing supported parking; no structural span is added.':'No covered parking in this plan; canopy detailing is limited to the entrance.')
- if(style==='cantilever_modern')notes.push('The projecting frames are unoccupied. Their fixings and wind loads need structural review.')
+ if(style==='cantilever_modern'&&!parts.some(part=>part.zoneId.startsWith('balcony-edge:')))notes.push('No walk-out balcony edge fits this frame. The projection is a façade detail.')
  else if(!isModernStyle(style))notes.push('Lightweight facade attachments only. Fixings and wind loads require professional design; no occupied cantilever or new room is created.')
  if(!parts.length)notes.push('The available setbacks and openings leave no safe attachment area. The original house is retained.')
  return {version:1,signature:`facade-${fnv(JSON.stringify([b.planId,configuration,parts])).toString(16)}`,sourcePlanId:b.planId,configuration,parts,notes,materials}

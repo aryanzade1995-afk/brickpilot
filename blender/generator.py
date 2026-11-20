@@ -35,7 +35,8 @@ from facade.variations import create_facade_variation  # noqa: E402
 from facade.specialized import create_specialized_grammars  # noqa: E402
 from visualization.config import visualization_options, CAMERAS  # noqa: E402
 from visualization.spec_materials import specification_intent
-from visualization.materials import apply_finish_composition  # noqa: E402
+from visualization.materials import apply_finish_composition, create_materials
+from visualization.palettes import ALIASES, resolve_palette  # noqa: E402
 from visualization.surfaces import create_surface_details  # noqa: E402
 from visualization.landscape import create_landscape  # noqa: E402
 from visualization.lighting import create_lighting  # noqa: E402
@@ -225,6 +226,49 @@ def create_scene(payload, visualization=None):
     return scene
 
 
+def refresh_facade(payload, base, name, blend, glb):
+    previous = json.loads((base / 'input.json').read_text(encoding='utf-8'))
+    manifest = json.loads((base / f'{name}.json').read_text(encoding='utf-8'))
+    if manifest.get('inputDigest') != payload_digest(previous):
+        raise ValueError('Saved building inputs changed')
+    if {k: v for k, v in previous.items() if k != 'facadeDesign'} != {k: v for k, v in payload.items() if k != 'facadeDesign'}:
+        raise ValueError('Facade refresh requires the same building and finishes')
+    if previous['facadeDesign']['configuration'].get('exteriorPalette') != payload['facadeDesign']['configuration'].get('exteriorPalette'):
+        raise ValueError('Facade refresh requires the same exterior palette')
+    validate_payload(payload)
+    bpy.ops.wm.open_mainfile(filepath=str(base / f'{name}.blend'))
+    built = bpy.context.scene
+    plan_id, seed = payload['buildingModel']['planId'], payload['villaDesignDNA']['seed']
+    if built.get('source_plan_id') != plan_id or built.get('architectural_seed') != str(seed) or built.get('artifact_scope') == 'building-plus-solar':
+        raise ValueError('Saved Blender scene does not match the accepted building')
+    collections = {c.name: c for c in built.collection.children}
+    old_parts = [o for o in collections['FACADE'].objects if o.get('facade_design_part')]
+    if {o.name for o in old_parts} != {p['id'] for p in previous['facadeDesign']['parts']} or any(
+            o.get('facade_design_signature') != previous['facadeDesign']['signature'] for o in old_parts):
+        raise ValueError('Saved facade meshes do not match the accepted building')
+    for obj in old_parts:
+        mesh = obj.data
+        bpy.data.objects.remove(obj, do_unlink=True)
+        if mesh.users == 0:
+            bpy.data.meshes.remove(mesh)
+    palette = resolve_palette(manifest['visualization']['palette'])
+    materials = {key: bpy.data.materials.get(f'Arch_{palette}_{ALIASES.get(key, key)}') for key in ('wall', 'glass', 'landscape')}
+    if not all(materials.values()):
+        materials = {**create_materials(palette), **{key: value for key, value in materials.items() if value}}
+    scene = SimpleNamespace(plan_id=plan_id, collections=collections, materials=materials,
+                            visualization_report=manifest['visualization'])
+    create_facade_variation(scene, payload['facadeDesign'])
+    bpy.context.view_layer.update()
+    validate_outdoor_meshes(payload)
+    options = scene.visualization_report['options']
+    scene.visualization_report['render'] = configure_render(options, seed)
+    manifest.update(blend=str(blend), glb=str(glb), inputDigest=payload_digest(payload),
+                    objects={key: len(value.objects) for key, value in collections.items()},
+                    realizedGeometry=measure_shape(payload), reusedFacadeBase=True)
+    bpy.ops.wm.save_as_mainfile(filepath=str(blend))
+    return scene, manifest
+
+
 def main(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", required=True)
@@ -234,6 +278,7 @@ def main(argv):
     parser.add_argument("--render-all", action="store_true")
     parser.add_argument("--direction-image", action="store_true", help="Render only the Directions hero, with identical scene and quality")
     parser.add_argument("--prepare", action="store_true", help="Build and measure only; no final export/render")
+    parser.add_argument("--facade-base", type=Path, help="Reuse the accepted scene for a facade-only refresh")
     parser.add_argument("--resume", action="store_true", help="Export the previously accepted prepared scene")
     parser.add_argument("--production-names", action="store_true")
     parser.add_argument("--clay", action="store_true")
@@ -271,7 +316,9 @@ def main(argv):
         overrides.setdefault("lighting", {})["hdriPath"] = str(Path(args.hdri).resolve())
     blend = out_dir / f"{args.name}.blend"
     glb = out_dir / f"{args.name}.glb"
-    if args.resume:
+    if args.facade_base:
+        scene, manifest = refresh_facade(payload, args.facade_base, args.name, blend, glb)
+    elif args.resume:
         validate_payload(payload)
         manifest = json.loads((out_dir / f"{args.name}.json").read_text(encoding="utf-8"))
         if manifest["planId"] != payload["buildingModel"]["planId"] or manifest["seed"] != payload["villaDesignDNA"]["seed"]:

@@ -172,10 +172,19 @@ test('pictured styles survive replay and export four different solids on the sam
    }
    fingerprints.add(JSON.stringify(coords))
    if(f===fixtures[1]){
-    if(style==='cantilever_modern')assert.ok(live.parts.some(p=>p.floorId==='FF'&&p.depth>900))
+    if(style==='cantilever_modern'){
+     assert.ok(live.parts.some(p=>p.floorId==='FF'&&p.depth>900))
+     assert.ok(live.parts.some(p=>p.zoneId.startsWith('balcony-edge:')))
+    }
     if(style==='vertical_fins_modern')assert.ok(live.parts.filter(p=>p.w===60&&p.depth>250).length>=8)
     if(style==='curved_modern')assert.ok(live.parts.some(p=>p.zoneId.startsWith('balcony-edge:')&&p.profile?.length>=48))
-    if(style==='asymmetric_roof_modern')assert.equal(live.parts.filter(p=>p.zoneId==='roof:stair-cap').length,2)
+    if(style==='asymmetric_roof_modern'){
+     const pitch=live.parts.find(p=>p.zoneId==='roof:balcony')
+     assert.ok(pitch?.profile && pitch.depth>=1800,'the main elevation must include a sloping balcony roof')
+     assert.ok(live.parts.some(p=>p.zoneId==='roof:balcony-seat'))
+     assert.ok(live.parts.some(p=>p.zoneId==='roof:balcony-drip'))
+     assert.ok(!live.parts.some(p=>p.zoneId==='roof:stair-cap'))
+    }
    }
   }
   assert.equal(fingerprints.size,4)

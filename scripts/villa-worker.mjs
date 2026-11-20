@@ -1,8 +1,10 @@
 import {directionRenderOptions} from '../server/direction-render-profile.mjs'
 import { createFinishAssignments } from '../src/lib/cost/finishAssignments.ts'
 import { WALKTHROUGH_ACCESS_REVISION } from '../src/lib/walkthrough/access.ts'
-import { readFile, writeFile, mkdir, open, unlink, stat } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { readFile, writeFile, mkdir, open, unlink, stat, realpath } from 'node:fs/promises'
+import { resolve, relative, isAbsolute } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import { isModernStyle } from '../src/lib/model/facadeDesign.ts'
 import { availableParallelism } from 'node:os'
 import { writeAtomicJson } from '../server/atomic-json.mjs'
 import { generateAlternativeDesign } from '../src/lib/engine/generateAlternativeDesign.ts'
@@ -25,9 +27,53 @@ const emit = async (event) => {
 }
 const historyPath = resolve(PROJECT_ROOT, 'output/villa-production-history.json')
 const modernUsagePath = resolve(PROJECT_ROOT, 'output/modern-villa-usage.json')
+async function refreshFacade(request) {
+  if (!request.exact || request.directionPreview || !/^[a-f0-9-]{36}$/.test(request.facadeBaseJobId ?? '') ||
+      request.plan.model.brief.style.character !== 'modern-box' ||
+      !isModernStyle(request.plan.model.brief.facadeDesign?.facadeStyle)) return false
+  const name = `villa_${request.seed}`
+  const sourceJob = resolve(PROJECT_ROOT, 'output/villa-jobs', request.facadeBaseJobId)
+  let accepted, base, payload
+  try {
+    accepted = JSON.parse(await readFile(resolve(sourceJob, 'accepted.json'), 'utf8'))
+    if (accepted.seed !== request.seed || accepted.quality !== request.quality || accepted.geometryRevision !== WALKTHROUGH_ACCESS_REVISION ||
+        accepted.artifactScope === 'building-plus-solar' || !accepted.files.includes(name + '.blend')) return false
+    base = resolve(sourceJob, 'candidates', String(request.seed))
+    if (resolve(accepted.directory) !== base) return false
+    const sourceRoot = await realpath(sourceJob)
+    for (const filename of ['input.json', name + '.blend', name + '.json']) {
+      const path = relative(sourceRoot, await realpath(resolve(base, filename)))
+      if (path.startsWith('..') || isAbsolute(path)) return false
+    }
+    const previous = JSON.parse(await readFile(resolve(base, 'input.json'), 'utf8'))
+    payload = JSON.parse(JSON.stringify({ ...generateAlternativeDesign(request.plan, request.seed), specifications: createFinishAssignments(request.plan) }))
+    const {facadeDesign: oldFacade, ...oldBuilding} = previous
+    const {facadeDesign: newFacade, ...newBuilding} = payload
+    if (!oldFacade || !newFacade || oldFacade.configuration.exteriorPalette !== newFacade.configuration.exteriorPalette ||
+        !isDeepStrictEqual(oldBuilding, newBuilding) || accepted.planId !== payload.buildingModel.planId) return false
+  } catch { return false }
+
+  const stage = resolve(directory, 'candidates', String(request.seed))
+  const input = resolve(stage, 'input.json')
+  await mkdir(stage, { recursive: true })
+  await writeFile(input, JSON.stringify(payload))
+  await emit({ status: 'rendering', phase: 'Updating facade on the saved Blender scene', mode: 'facade-replay', workerPid: process.pid, progress: 60, seed: request.seed, attempt: 1 })
+  await runBlender(['--input', input, '--out-dir', stage, '--name', name, '--production-names',
+    '--quality', request.quality, '--facade-base', base, '--render-all'], resolve(directory, 'blender.log'))
+  const final = JSON.parse(await readFile(resolve(stage, name + '.json'), 'utf8'))
+  evaluateRealizedVilla(payload, final.realizedGeometry, [], 1)
+  const files = [name + '.blend', name + '.glb', name + '_hero.png', name + '_front.png', name + '_aerial.png']
+  for (const file of files) if (!(await stat(resolve(stage, file))).size) throw new Error('An output file is empty')
+  const result = { ...accepted, files, directory: stage, requestedSeed: request.seed, facadeConfiguration: payload.facadeDesign.configuration,
+    facadeSignature: payload.facadeDesign.signature, shapeFingerprint: payload.shapeFingerprint,
+    realizedGeometry: final.realizedGeometry, warnings: final.warnings, reusedFacadeBase: true }
+  await writeAtomicJson(resolve(directory, 'accepted.json'), result)
+  await emit({ status: 'complete', phase: 'Ready', progress: 100, result })
+  return true
+}
+
 let lock
-try {
-  const request = JSON.parse(await readFile(resolve(directory, 'request.json'), 'utf8'))
+async function generateVilla(request) {
   try { lock = await open(historyPath + '.lock', 'wx') }
   catch (error) {
     if (error.code !== 'EEXIST') throw error
@@ -187,6 +233,11 @@ try {
   if (!accepted) throw new Error(modern && !request.exact
     ? 'No further distinct modern villa fits this fixed plan in the current search. Your current design is retained; try another direction or adjust the plan.'
     : 'No valid Blender scene could be produced. Your current plan and design are retained.')
+}
+
+try {
+  const request = JSON.parse(await readFile(resolve(directory, 'request.json'), 'utf8'))
+  if (!await refreshFacade(request)) await generateVilla(request)
 } catch (error) {
   await emit({ status: 'failed', phase: 'Generation stopped', error: error.message })
   process.exitCode = 1
