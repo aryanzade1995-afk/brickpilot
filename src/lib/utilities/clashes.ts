@@ -58,6 +58,22 @@ function bodiesOf(model: UtilityFloor, elevations: Partial<Record<UtilityLayer, 
   return bodies.sort((a, b) => a.id.localeCompare(b.id))
 }
 
+/** Elevation at the nearest represented point on each item, in plan millimetres. */
+export function clashItemElevations(model: UtilityFloor, clash: Clash) {
+  const bodies = bodiesOf(model, CLASH_LAYER_ELEVATIONS_MM, {})
+  return [clash.itemA, clash.itemB].map(id => {
+    const body = bodies.find(item => item.id === id)
+    const point: XYZ = [clash.position.x, clash.position.y, 0]
+    const closest = body?.segments.map(segment => ({ segment,
+      hit: segmentDistance(flatten(segment.a), flatten(segment.b), point, point) }))
+      .sort((a,b) => a.hit.distance - b.hit.distance)[0]
+    if (!closest?.segment.known) return null
+    const { a, b } = closest.segment
+    const length = Math.hypot(b[0]-a[0], b[1]-a[1])
+    return length ? a[2] + (b[2]-a[2]) * Math.hypot(closest.hit.first[0]-a[0], closest.hit.first[1]-a[1])/length : a[2] === b[2] ? a[2] : null
+  })
+}
+
 function match(rule: ClashRule, a: Body, b: Body): [Body, Body] | null {
   for (const [first, second] of [[a, b], [b, a]]) {
     if (first.layer !== rule.a || second.layer !== rule.b || rule.aTypes && !rule.aTypes.includes(first.type) || rule.bTypes && !rule.bTypes.includes(second.type)) continue

@@ -9,7 +9,7 @@ import { downloadSvg, downloadSvgAsPng } from '@/lib/export/index.ts'
 import { ExportDropdown } from '@/components/export/ExportDropdown.tsx'
 
 /** Display state is local to the sheet. No studio edit/run/reroll is called. */
-export function DrawingWorkspace({ design, onFloorChange, initialFloorLevel, highlightCategory, onRoomClick }: { design: Design; onFloorChange?: (index: number) => void; initialFloorLevel?: number; highlightCategory?: string; onRoomClick?: (id: string) => void }) {
+export function DrawingWorkspace({ design, onFloorChange, initialFloorLevel, highlightCategory, onRoomClick, selectedRoom, roomHint }: { design: Design; onFloorChange?: (index: number) => void; initialFloorLevel?: number; highlightCategory?: string; onRoomClick?: (id: string) => void; selectedRoom?: string; roomHint?: string }) {
   useLanguage(s => s.language);
 
   const [floorIdx, setFloorIdx] = useState(Math.max(0, design.floors.findIndex(f => f.level === initialFloorLevel)))
@@ -47,11 +47,11 @@ export function DrawingWorkspace({ design, onFloorChange, initialFloorLevel, hig
         <div className="drawing-sheet h-full" style={{ width: `${zoom * 100}%`, height: `${zoom * 100}%`, margin: '0 auto' }}>
           {terrace ? <TerraceDrawing design={design} theme={theme} layers={layers} svgRef={svgRef} /> :
             <FloorDrawing emergency={emergencyPlan(design)} floor={floor} model={design.model} siteFeatures={design.siteFeatures} theme={theme}
-              layers={layers} presentation={finishStyle} svgRef={svgRef} highlightCategory={highlightCategory} onRoomClick={onRoomClick ? id => { const r = floor.rooms.find(r => r.id === id); if (r) onRoomClick(`${floor.level}:${r.semanticId || r.id}`) } : undefined} />}
+              layers={layers} presentation={finishStyle} svgRef={svgRef} highlightCategory={highlightCategory} comparedRooms={selectedRoom ? floor.rooms.filter(r => (r.semanticId || r.id) === selectedRoom).map(r => r.id) : undefined} onRoomClick={onRoomClick ? id => { const r = floor.rooms.find(r => r.id === id); if (r) onRoomClick(`${floor.level}:${r.semanticId || r.id}`) } : undefined} />}
         </div>
       </div>
       {highlightCategory && <p className="mt-2 text-xs text-ink-dim">{translateUi("Highlighted: ")}{translateUi(highlightCategory.replaceAll('.', ' · '))} {translateUi(" · source geometry; service quantities indicate rooms, not point positions.")}</p>}
-      {onRoomClick && !terrace && <p className="mt-2 text-xs text-ink-dim">{translateUi("Select a room to choose its finishes.")}</p>}
+      {onRoomClick && !terrace && <p className="mt-2 text-xs text-ink-dim">{translateUi(roomHint ?? "Select a room to choose its finishes.")}</p>}
       <p className="mt-2 text-xs text-ink-faint">{translateUi(design.candidate)} {translateUi(" · 1 unit = 1 mm · ")}{translateUi(floor.name)}{translateUi(terrace ? ' roof' : '')}</p>
     </div>
     <aside aria-label={translateUi("Drawing layers")} className="drawing-controls border border-line p-4 text-sm">

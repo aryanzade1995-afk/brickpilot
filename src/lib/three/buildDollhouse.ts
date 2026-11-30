@@ -93,7 +93,7 @@ const rand = (seed: number) => {
  *              a clean single-floor cut-away; otherwise every storey is
  *              stacked as trays with an open band between.
  */
-export function buildDollhouse(design: Design, only?: number, dresser?: Dresser, options: { fullHeightOpenings?: boolean } = {}): Dollhouse {
+export function buildDollhouse(design: Design, only?: number, dresser?: Dresser, options: { fullHeightOpenings?: boolean; preserveFloorHeight?: boolean } = {}): Dollhouse {
   const { model } = design
   const isolate = only !== undefined
   const plotW = model.plot.width
@@ -118,8 +118,8 @@ export function buildDollhouse(design: Design, only?: number, dresser?: Dresser,
 
   const allFloors = [...design.floors].sort((a, b) => a.level - b.level)
   const floors = isolate ? allFloors.filter((f) => f.level === only) : allFloors
-  const g = (floors[0] ?? allFloors[0]).outline
-  const tierOf = (L: number) => (isolate ? 0 : L)
+  const g = (options.preserveFloorHeight ? allFloors[0] : floors[0] ?? allFloors[0]).outline
+  const tierOf = (L: number) => (isolate && !options.preserveFloorHeight ? 0 : L)
   const topLevel = allFloors[allFloors.length - 1]?.level ?? 0
   let pieces = 0
   let roomCount = 0

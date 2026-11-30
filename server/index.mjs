@@ -1,5 +1,6 @@
 import {handleInteriorAI} from './interior-ai.mjs'
 import {handleDirectionAdvice} from './direction-advice.mjs'
+import { handleProjectReview } from './project-reviews.mjs'
 import { handleCostShareRequest } from './cost-shares.mjs'
 import { handleCostResearchRequest } from './cost-research.mjs'
 import { handleInteriorPreview } from './interior-preview.mjs'
@@ -155,6 +156,7 @@ const server = createServer(async (req, res) => {
     return res.end()
   }
 
+  if (await handleProjectReview(req, res, readJson)) return
   if (await handleCostShareRequest(req, res, readJson)) return
   if (await handleCostResearchRequest(req, res, readJson)) return
   if (await handleInteriorPreview(req, res, readJson)) return

@@ -1,4 +1,5 @@
 import {useDirectionRecommendations} from '@/state/directionAdviceClient.ts'
+import {DirectionComparison} from '@/components/DirectionComparison.tsx'
 import {DirectionRecommendation} from '@/components/DirectionRecommendation.tsx'
 import {useConceptProgress} from '@/state/directionsWorkerClient.ts'
 import { translate as translateUi, useLanguage } from '@/lib/i18n/index.ts'
@@ -34,6 +35,8 @@ export function Directions() {
   const brief = useStudio((s) => s.brief)
   const generationNotice = useStudio((s) => s.generationNotice)
   const navigate = useNavigate()
+  const [comparison, setComparison] = useState<string[]>([])
+  const shortlisted = directions?.filter(d => comparison.includes(d.design.id)) ?? []
   const [selecting,setSelecting]=useState<string|null>(null),[selectionError,setSelectionError]=useState('')
   const adviceDesigns=useMemo(()=>directions?.map(d=>d.design)??[],[directions])
   const query=useMemo(()=>`Home priorities: ${Object.entries(brief.rooms.priorities).filter(([,v])=>v===true).map(([k])=>k).join(', ')}. ${brief.project.buildingType}. Vastu ${brief.lifestyle.vastu}.`,[brief])
@@ -117,6 +120,8 @@ export function Directions() {
       {selectionError&&<p role="alert" className="mt-4 rounded border border-line p-3 text-sm text-ink">{selectionError}</p>}
       {directions.length<4&&<p role="status" className="mt-3 text-xs text-ink-dim">{directions.length} distinct checked plans fit this brief. Adjust the brief to explore more layouts.</p>}
       {generationNotice&&directions.length===4&&<VillaGenerationNotice/>}
+      {shortlisted.length === 2 && <DirectionComparison options={[shortlisted[0], shortlisted[1]]} />}
+      {shortlisted.length === 1 && <p role="status" className="mt-4 text-sm text-ink-dim">Select a second direction to compare.</p>}
       <div className="mt-8 grid gap-6 lg:grid-cols-2">
         {directions.map((d) => {
           const isPinned = pinned?.massing === d.massing && pinned?.seed === d.seed && pinned?.planSeed === d.planSeed
@@ -149,6 +154,16 @@ export function Directions() {
               </div>
 
               <DirectionPlanPreview design={d.design} label={d.label} />
+              <label className="flex min-h-11 items-center gap-2 border-b border-line px-5 text-sm">
+                <input type="checkbox" aria-label={`Compare ${d.label}`} checked={shortlisted.some(option => option.design.id === d.design.id)}
+                  disabled={shortlisted.length === 2 && !shortlisted.some(option => option.design.id === d.design.id)}
+                  onChange={event => {
+                    const next = event.target.checked ? [...shortlisted.map(option => option.design.id), d.design.id] : shortlisted.filter(option => option.design.id !== d.design.id).map(option => option.design.id)
+                    setComparison(next)
+                    if (next.length === 2) requestAnimationFrame(() => document.getElementById('direction-comparison')?.focus())
+                  }}/>
+                Compare this direction
+              </label>
               <DirectionRender plan={d.design} planId={d.buildingModel.planId} seed={d.seed} label={d.label}
                 elements={d.facadeModel.features.map((f) => FEATURE_LABEL[f.type] ?? f.type.replaceAll('_', ' ').toLowerCase())} />
 

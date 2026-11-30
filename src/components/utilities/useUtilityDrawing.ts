@@ -1,6 +1,7 @@
 import { publishDrainage } from '@/lib/utilities/sharedDrainage.ts'
 import { planningSchema } from '@/lib/utilities/planning.ts'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { produce } from 'immer'
 import type { UtilityFloor } from '@/lib/utilities/plan.ts'
 import { defaultDrawing, settingsSchema, sourceSignature, uid, type DrawingDocument, type UtilityDrawingProject } from '@/lib/utilities/drawingProject.ts'
 import { electricalInputsSchema } from '@/lib/utilities/electricalInputs.ts'
@@ -19,20 +20,38 @@ export function useUtilityDrawing(model: UtilityFloor, project: string, scope: s
     return { document, imported: null }
   })
   const [past, setPast] = useState<State[]>([]), [future, setFuture] = useState<State[]>([]), last = useRef(state), liveDocument = useRef(state.document)
-  last.current = state
-  const signature = sourceSignature(model), original = useRef(signature)
+  const signature = useMemo(() => sourceSignature(model), [model])
+  const [original] = useState(signature)
   useEffect(() => { try { localStorage.setItem(`formstead.utility-sheet-settings.v1:${scope}`, JSON.stringify(state.document.settings)) } catch { /* Full session autosave exposes storage errors to the user. */ } }, [state.document.settings, scope])
   useEffect(() => { if (!state.imported) try { localStorage.setItem(`formstead.drainage-inputs.v1:${scope}`, JSON.stringify(state.document.drainage)) } catch { /* Full JSON save remains available. */ } }, [state.document.drainage, state.imported, scope])
   useEffect(() => { if (!state.imported) try { localStorage.setItem(`formstead.electrical-inputs.v1:${scope}`, JSON.stringify(state.document.electrical)) } catch { /* JSON save remains available. */ } }, [state.document.electrical, state.imported, scope])
   useEffect(() => { if (!state.imported) try { localStorage.setItem(`formstead.utility-points.v1:${scope}`, JSON.stringify(state.document.planning)) } catch { /* Full JSON save remains available. */ } }, [state.document.planning, state.imported, scope])
   useEffect(() => { publishDrainage(scope, state.imported?.project.model ?? model, state.document.drainage, state.document.planning) }, [scope, model, state.imported, state.document.drainage, state.document.planning])
-  const commit = (next: State) => { setPast(p => [...p.slice(-49), last.current]); setFuture([]); setState(next) }
-  const change = (edit: (doc: DrawingDocument) => void) => { const document = structuredClone(last.current.document); edit(document); if (JSON.stringify(document) !== JSON.stringify(last.current.document)) { commit({ ...last.current, document }); return true } return false }
+  const show = (next: State) => { last.current = next; setState(next) }
+  const commit = (next: State) => {
+    const previous = last.current
+    setPast(p => [...p.slice(-49), previous])
+    setFuture([])
+    show(next)
+  }
+  const change = (edit: (doc: DrawingDocument) => void) => {
+    const previous = last.current
+    const document = produce(previous.document, draft => { edit(draft) })
+    if (document === previous.document) return false
+    commit({ ...previous, document })
+    return true
+  }
   const load = (project: UtilityDrawingProject) => { if (!last.current.imported) liveDocument.current = last.current.document; commit({ document: project.document, imported: { project, token: uid() } }) }
-  const undo = () => { const before = past.at(-1); if (before) { setFuture(f => [...f, last.current]); setPast(p => p.slice(0, -1)); setState(before) } }
-  const redo = () => { const after = future.at(-1); if (after) { setPast(p => [...p, last.current]); setFuture(f => f.slice(0, -1)); setState(after) } }
+  const undo = () => {
+    const before = past.at(-1), previous = last.current
+    if (before) { setFuture(f => [...f, previous]); setPast(p => p.slice(0, -1)); show(before) }
+  }
+  const redo = () => {
+    const after = future.at(-1), previous = last.current
+    if (after) { setPast(p => [...p, previous]); setFuture(f => f.slice(0, -1)); show(after) }
+  }
   return { document: state.document, model: state.imported?.project.model ?? model, imported: state.imported, initialReviews: state.imported?.project.reviews,
     reviewScope: state.imported ? `${scope}:drawing:${state.imported.project.sourceSignature}:${state.imported.token}` : scope,
-    sourceChanged: !state.imported && original.current !== signature, change, load, undo, redo, canUndo: !!past.length, canRedo: !!future.length,
+    sourceChanged: !state.imported && original !== signature, change, load, undo, redo, canUndo: !!past.length, canRedo: !!future.length,
     returnToLive: () => commit({ document: liveDocument.current, imported: null }) }
 }

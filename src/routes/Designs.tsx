@@ -1,3 +1,4 @@
+import { SavedVersionReview } from '@/components/SavedVersionReview.tsx'
 import { translate as translateUi, useLanguage } from '@/lib/i18n/index.ts'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -237,9 +238,10 @@ function ProjectRow({ project }: { project: Project }) {
           <ul className="divide-y divide-line">
             {project.versions.map((v, i) => (
               <li key={v.id} className="flex items-center justify-between gap-3 py-1.5 text-sm">
-                <span className="min-w-0">
+                <div className="min-w-0">
                   <span className="truncate text-ink">{translateUi(v.label)}</span> <span className="text-xs text-ink-faint">{translateUi(new Date(v.at).toLocaleString())}</span>
-                </span>
+                  <SavedVersionReview key={v.at} project={project} version={v} previous={project.versions[i+1]} />
+                </div>
                 {i === 0 ? (
                   <span className="font-mono text-[0.6rem] uppercase tracking-[0.08em] text-ink-faint">{translateUi("Latest")}</span>
                 ) : (

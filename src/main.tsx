@@ -23,6 +23,7 @@ const SocialImpact = page(workspacePages['/workspace/impact'], 'SocialImpact')
 const Report = page(workspacePages['/workspace/report'], 'Report')
 const Designs = page(() => import('./routes/Designs.tsx'), 'Designs')
 const SharedFinishes = page(() => import('./routes/SharedFinishes.tsx'), 'SharedFinishes')
+const ProjectReview = page(() => import('./routes/ProjectReview.tsx'), 'ProjectReviewPage')
 const StyleSheet = page(() => import('./routes/StyleSheet.tsx'), 'StyleSheet')
 
 const router = createBrowserRouter([
@@ -51,6 +52,7 @@ const router = createBrowserRouter([
       { path: 'designs', lazy: Designs },
     ],
   },
+  { path: '/share/project/:token', lazy: ProjectReview },
   { path: '/share/finishes/:token', lazy: SharedFinishes },
   { path: '/__styles', lazy: StyleSheet },
 ])

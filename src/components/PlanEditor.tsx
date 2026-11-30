@@ -10,6 +10,7 @@ import * as Ops from '@/lib/plan/ops.ts'
 import { ADDABLE_OUTDOOR, ADDABLE_TYPES, TYPE_SPEC, type RoomType } from '@/lib/plan/roomTypes.ts'
 import { m, snapMm, sqm } from '@/lib/plan/rects.ts'
 import { useStudio } from '@/state/studio.ts'
+import { PlanEditImpact } from './PlanEditImpact.tsx'
 import { usePlanEdit } from '@/state/planEdit.ts'
 import { cx } from '@/lib/cx.ts'
 import { SITE_STYLE, siteName } from '@/lib/draw/siteStyle.ts'
@@ -41,7 +42,7 @@ export function PlanEditor({ design }: { design: Design }) {
   const pinned = useStudio((s) => s.pinned)
   const existing = useStudio((s) => s.existing)
   const basePlan = useStudio((s) => s.basePlan)
-  const { past, future, autoReplan, feedback } = usePlanEdit()
+  const { past, future, autoReplan, feedback, review, proposal } = usePlanEdit()
   const act = usePlanEdit.getState()
   /** resize with the plan checked: when the whole change breaks a rule, it goes as far as the plan stays valid */
   const fitRect = (from: Rect, to: Rect, apply: (r: Rect) => (l: LayoutDoc, p: Design) => Ops.OpResult) => {
@@ -319,6 +320,10 @@ export function PlanEditor({ design }: { design: Design }) {
           </p>
         )}
 
+        <label className="flex items-center gap-2 border border-line p-3 text-xs text-ink-dim">
+          <input type="checkbox" checked={review} onChange={e => act.setReview(e.target.checked)} /> Preview impact before applying edits
+        </label>
+        {proposal && <PlanEditImpact before={proposal.before} after={proposal.after} message={proposal.message} apply={act.applyProposal} cancel={act.discardProposal} />}
         {feedback && (
           <div role="status" className={cx('border px-3 py-2 text-xs', feedback.kind === 'error' ? 'border-bad/50 text-bad' : 'border-ok/50 text-ink-dim')}>
             <p className={feedback.kind === 'ok' ? 'text-ok' : ''}>{translateUi(feedback.kind === 'error' ? 'Not applied. ' : '')}{translateUi(feedback.text)}</p>

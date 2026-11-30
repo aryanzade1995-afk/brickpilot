@@ -1,6 +1,6 @@
 import { translate as translateUi, useLanguage } from '@/lib/i18n/index.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { Canvas, useThree } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import { BrightnessContrast, EffectComposer, N8AO, SMAA, Vignette } from '@react-three/postprocessing'
@@ -50,10 +50,15 @@ export function Massing() {
     else applyBalconyDefaults()
   }, [result, run, applyBalconyDefaults])
 
-  const [mode, setMode] = useState<ViewMode>('architecture')
-  const [furnishedVisited, setFurnishedVisited] = useState(true)
+  const [params] = useSearchParams()
+  const initialRoom = params.get('room')
+  const furnishedEntry = params.get('view') === 'furnished'
+  const [mode, setMode] = useState<ViewMode>(furnishedEntry ? 'furnished' : 'architecture')
+  const [furnishedVisited, setFurnishedVisited] = useState(furnishedEntry)
+  const [roomKey, setRoomKey] = useState(initialRoom ?? '')
+  const [cut, setCut] = useState<number | null>(null)
   const [pendingView, setPendingView] = useState<CamKey | null>('iso')
-  const [floorSel, setFloorSel] = useState<number | 'all'>('all')
+  const [floorSel, setFloorSel] = useState<number | 'all'>(initialRoom ? Number(initialRoom.split(':')[0]) : 'all')
   const dollhouseContainerRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<THREE.Scene | null>(null)
   // the furnished view is dressed like the 360 preview: the brief's Finishes & Cost choices room by room, and the
@@ -72,7 +77,7 @@ export function Massing() {
   const doll = useMemo(() => {
     if (!shapeFingerprint || !furnishedPlan || !furnishedVisited) return null
     const plan = furnishedPlan
-    return buildDollhouse(plan, floorSel === 'all' ? undefined : floorSel, furnishedDresser(plan, style, density))
+    return buildDollhouse(plan, floorSel === 'all' ? undefined : floorSel, furnishedDresser(plan, style, density), { preserveFloorHeight: true })
   }, [shapeFingerprint, furnishedPlan, furnishedVisited, floorSel, style, density])
 
   if (result && !result.report.hardChecksPass) return <InvalidPlanNotice report={result.report} />
@@ -88,6 +93,13 @@ export function Massing() {
     setMode(mm)
   }
   const design = result.design
+  const rooms = design.floors.filter(floor => floorSel === 'all' || floor.level === floorSel)
+    .flatMap(floor => floor.rooms.filter(room => !room.outdoor).map(room => ({
+      room, level: floor.level, floor: floor.name, key: `${floor.level}:${room.semanticId || room.id}`,
+      baseY: doll?.floors.find(item => item.level === floor.level)?.baseY ?? 0,
+    })))
+  const roomSelection = rooms.find(item => item.key === roomKey)
+  const cutMax = Math.ceil(Math.max(design.heightM, ...[0,...(doll?.floors.map(f => f.baseY + 2) ?? [])]))
 
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-8 md:px-10">
@@ -159,7 +171,7 @@ export function Massing() {
                     type="button"
                     onClick={() => {
                       setFloorSel(l)
-                      setPendingView('iso')
+                      setRoomKey('')
                     }}
                     className={cx(
                       'px-2.5 py-1.5 font-mono text-[0.65rem] uppercase tracking-[0.1em]',
@@ -211,6 +223,20 @@ export function Massing() {
             />
           </div>
 
+          <div className="mb-3 flex flex-wrap items-end gap-3 border border-line p-3 text-xs">
+            <label className="grid flex-1 gap-1">Horizontal section · {cut === null ? 'Full model' : `${cut.toFixed(2)} m`}
+              <input type="range" min={0.2} max={cutMax} step={0.05} value={cut ?? cutMax} onChange={e => setCut(+e.target.value >= cutMax - 0.04 ? null : +e.target.value)} className="w-full accent-accent" />
+            </label>
+            <button type="button" className="border border-line px-2 py-2" onClick={() => setCut(null)}>Reset section</button>
+            <label className="grid gap-1">Inspect a room
+              <select className="max-w-60 border border-line bg-bg px-2 py-2" value={roomSelection?.key ?? ''} onChange={e => setRoomKey(e.target.value)}>
+                <option value="">Select on the model</option>
+                {rooms.map(item => <option key={item.key} value={item.key}>{item.floor} · {item.room.name}</option>)}
+              </select>
+            </label>
+            {roomSelection && <Link className="px-1 py-2 underline" to={`/workspace/plan?${new URLSearchParams({ floor: String(roomSelection.level), room: roomSelection.room.semanticId || roomSelection.room.id })}#floor-plan`}>Show on 2D plan</Link>}
+          </div>
+
           <div ref={dollhouseContainerRef} className="relative aspect-[4/3] w-full overflow-hidden border border-line">
             <Canvas
               frameloop="demand"
@@ -226,7 +252,21 @@ export function Massing() {
             >
               <DollhouseSceneBridge onScene={(s) => { sceneRef.current = s }} />
               <DollhouseEnv doll={doll} />
-              <DollhouseModel doll={doll} />
+              <SectionCut height={cut} />
+              <group onClick={event => {
+                if (event.delta > 5 || (cut !== null && event.point.y > cut)) return
+                const x = event.point.x * 1000 + design.model.plot.width / 2
+                const y = event.point.z * 1000 + design.model.plot.depth / 2
+                const found = [...rooms].reverse().find(({ room: {rect}, baseY }) => event.point.y >= baseY - .09 && event.point.y <= baseY + 2
+                  && x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h)
+                if (found) setRoomKey(found.key)
+              }}>
+                <DollhouseModel doll={doll} />
+              </group>
+              {roomSelection && <mesh position={[(roomSelection.room.rect.x+roomSelection.room.rect.w/2-design.model.plot.width/2)/1000,roomSelection.baseY+.03,(roomSelection.room.rect.y+roomSelection.room.rect.h/2-design.model.plot.depth/2)/1000]} rotation={[-Math.PI/2,0,0]} raycast={() => null}>
+                <planeGeometry args={[roomSelection.room.rect.w/1000, roomSelection.room.rect.h/1000]} />
+                <meshBasicMaterial color="#b6d9a5" transparent opacity={.38} depthWrite={false} />
+              </mesh>}
 
               <EffectComposer enableNormalPass multisampling={4}>
                 <N8AO aoRadius={1.5} intensity={2.7} distanceFalloff={1.1} quality="high" />
@@ -301,6 +341,17 @@ function MassingViewTabs({ mode, onChange, furnishedAvailable }: { mode: ViewMod
         onClick={() => onChange(key)} className={cx('border border-line px-3 py-2 text-xs disabled:opacity-40',
           mode === key ? 'border-ink text-ink' : 'text-ink-dim hover:text-ink')}>{translateUi(label)}</button>)}
   </div>
+}
+
+function SectionCut({ height }: { height: number | null }) {
+  const { gl, invalidate } = useThree()
+  useEffect(() => {
+    const previous = gl.clippingPlanes
+    gl.clippingPlanes = height === null ? previous : [new THREE.Plane(new THREE.Vector3(0, -1, 0), height)]
+    invalidate()
+    return () => { gl.clippingPlanes = previous; invalidate() }
+  }, [height, gl, invalidate])
+  return null
 }
 
 function CameraRig({

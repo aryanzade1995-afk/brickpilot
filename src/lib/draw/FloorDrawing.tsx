@@ -32,6 +32,7 @@ export const FloorDrawing = memo(function FloorDrawing({
   showLabels = true,
   showDimensions = true,
   markRoomId,
+  comparedRooms,
   onRoomClick,
   highlightCategory,
   svgRef,
@@ -51,6 +52,7 @@ export const FloorDrawing = memo(function FloorDrawing({
   showDimensions?: boolean
   /** highlight one room — used as the interior reference for the render step */
   markRoomId?: string
+  comparedRooms?: string[]
   onRoomClick?: (id: string) => void
   highlightCategory?: string
   svgRef?: React.Ref<SVGSVGElement>
@@ -308,6 +310,10 @@ export const FloorDrawing = memo(function FloorDrawing({
         {emergency?.markers.filter(m=>m.level===floor.level&&m.kind==='extinguisher').map(m=><g key={m.id}><circle cx={m.at.x} cy={m.at.y} r="140" fill="#b6342f" stroke="none"/><text x={m.at.x} y={m.at.y+65} textAnchor="middle" fill="white" stroke="none" fontSize="180">{translateUi("F")}</text></g>)}
         <text x={0} y={model.plot.depth+1700} fill="#278259" stroke="none" fontSize="210">{translateUi("EXIT = escape door · S = smoke alarm · F = extinguisher · dashed = indicative route")}</text>
       </g>}
+      {comparedRooms?.length ? <g aria-hidden="true" pointerEvents="none" fill="none" stroke="#627d70" strokeWidth={2} strokeDasharray="5 3">
+        {floor.rooms.filter(room => comparedRooms.includes(room.id)).map(room => <rect key={room.id}
+          x={room.rect.x} y={room.rect.y} width={room.rect.w} height={room.rect.h} vectorEffect="non-scaling-stroke" />)}
+      </g> : null}
     </svg>
   )
 })

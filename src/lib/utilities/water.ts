@@ -40,10 +40,28 @@ export function waterPlan(floor: FloorPlan, cuts: Rect[], fixtures: Fixture[], b
   const hot: WaterNetwork = { ...cold, id: `W:${floor.level}:HW`, name: 'Hot water', tag: 'HW', service: 'hot', color: '#BE5076', sourceIds: [], material: 'Hot-water material needs verification', heatSource: resolveSpecification(brief, 'water-heater').name, unroutedFixtures: [] }
   networks.push(cold, hot)
   const insideCut = (p: Point) => cuts.some(r => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h)
+  const wallDevices = electrical.filter(symbol => symbol.mount?.kind === 'wall')
   const make = (room: PlacedRoom, type: WaterSymbol['type'], n: WaterNetwork, desired: Point, elevation: number, fixtureId: string | null = null) => {
     const candidates = [desired, ...[-300, 300, -600, 600].flatMap(offset => [{ x: desired.x + offset, y: desired.y }, { x: desired.x, y: desired.y + offset }])]
-    const mounted = candidates.map(p => wallMount(floor, room, p, elevation, 130)).find(p => p && !insideCut(p.position) && symbols.every(s => Math.hypot(s.position.x - p.position.x, s.position.y - p.position.y) >= 150) && electrical.filter(s => s.mount?.kind === 'wall').every(s => Math.hypot(s.position.x - p.position.x, s.position.y - p.position.y) >= 300))
-    if (!mounted || insideCut(mounted.position)) return null
+    // Isolation valves can use another solid wall when the door area is crowded.
+    if (type === 'isolation_valve') {
+      const { x, y, w, h } = room.rect
+      for (const fraction of [0.5, 0.25, 0.75]) candidates.push(
+        { x: x+w*fraction, y }, { x: x+w*fraction, y: y+h },
+        { x, y: y+h*fraction }, { x: x+w, y: y+h*fraction },
+      )
+    }
+    let mounted: ReturnType<typeof wallMount> | null = null
+    for (const candidate of candidates) {
+      const face = wallMount(floor, room, candidate, elevation, 130)
+      if (!face || insideCut(face.position)) continue
+      const distance = (symbol: { position: Point }) => Math.hypot(symbol.position.x-face.position.x, symbol.position.y-face.position.y)
+      if (symbols.every(symbol => distance(symbol) >= 150) && wallDevices.every(symbol => distance(symbol) >= 300)) {
+        mounted = face
+        break
+      }
+    }
+    if (!mounted) return null
     const s: WaterSymbol = { id: `${n.id}:${room.id}:${type}:${symbols.length}`, type, layer: 'water_supply', networkId: n.id, service: n.service, roomId: room.id, roomIds: [room.id], fixtureId, position: mounted.position, basis: 'proposed', label: type === 'supply_inlet' ? 'Cold supply inlet' : type === 'hot_supply_inlet' ? 'Hot supply inlet' : type === 'isolation_valve' ? 'Isolation valve' : 'Fixture water outlet', mount: { kind: 'wall', elevationMm: elevation, serviceElevationMm: n.service === 'cold' ? 600 : 760, normal: mounted.normal, wallIndex: mounted.wallIndex } }
     symbols.push(s); return s
   }

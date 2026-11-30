@@ -13,9 +13,15 @@ import { parseLayout } from '@/lib/plan/parse.ts'
 import type { ExistingStructure } from '@/lib/engine/planner/types.ts'
 import { geometryCostKey } from '@/lib/cost/quantities.ts'
 import { useFinishes } from '@/state/finishes.ts'
-import { parsePinned, serializePinned, useStudio, type PinnedDir } from '@/state/studio.ts'
+import { parsePinned, serializePinned, useStudio, type PinnedDir, type Result } from '@/state/studio.ts'
 import { restoreCostReplay } from '@/lib/cost/replay.ts'
 import { useCostResearch } from '@/state/costResearch.ts'
+import { useBlender } from './blender.ts'
+import { estimateProjectBoq } from '@/lib/cost/index.ts'
+import { finishSignature } from '@/lib/cost/finishAssignments.ts'
+import { projectClashes } from '@/lib/utilities/projectClashes.ts'
+import { UTILITY_LAYERS } from '@/lib/utilities/plan.ts'
+import { projectReviewSchema, type ProjectReview } from '@/lib/projectReview.ts'
 
 /* ------------------------------------------------------------------ *
  *  Projects saved on this device. A project is the brief, the pinned
@@ -67,7 +73,7 @@ export type Summary = {
   edited: boolean
 }
 
-export type Version = { id: string; at: string; label: string; core: Core }
+export type Version = { id: string; at: string; label: string; core: Core; summary?: Summary | null; review?: ProjectReview }
 export type Project = {
   id: string
   name: string
@@ -114,6 +120,41 @@ export function summarise(): Summary | null {
   }
 }
 
+function captureProjectReview(summary: Summary | null, core: Core, revision: string, date: string): ProjectReview | undefined {
+  const { result, brief } = useStudio.getState()
+  if (!summary || !result?.report.hardChecksPass) return
+  const research = useCostResearch.getState()
+  const pricing = {
+    id: research.acceptedSnapshot?.id ?? 'baseline',
+    location: research.acceptedSnapshot?.location ?? research.location,
+    rates: research.acceptedSnapshot?.rates ?? {}, manualOverrides: research.manualOverrides,
+    interiorSchedule: research.interiorSchedule ?? undefined, scopeMode: research.scopeMode,
+  }
+  const cost = estimateProjectBoq(result.design, brief, core.finishes?.selection, result, pricing)
+  const id = result.buildingModel?.planId
+  const data = useBlender.getState()
+  const render = id && [data.accepted[id], data.baseModels[id]].find(item => item &&
+    item.seed === (result.villaDesignDNA?.seed ?? result.design.dna.seed) && item.finishSignature === finishSignature(brief) &&
+    (!core.facadeGeometry || core.facadeGeometry.geometrySignature === item.facadeSignature))
+  const coordination = projectClashes(result.design, brief, useProjects.getState().currentId ?? `draft:${result.design.id}`)
+  const issues = coordination.flatMap(({floor,clashes}) => clashes.map(issue => ({
+    id: issue.id, level: floor.level, label: issue.rule, room: floor.rooms.find(room => room.id === issue.roomId)?.name,
+    x: issue.position.x, y: issue.position.y, routeIds: [issue.itemA,issue.itemB],
+  })))
+  const flaggedIds = new Set(issues.flatMap(issue => issue.routeIds.map(id => `${issue.level}:${id}`)))
+  const routes = coordination.flatMap(({floor,model}) => model.utilities
+    .filter(run => run.path.length >= 2 && run.path.length <= 100)
+    .map(run => ({id:run.id, level:floor.level, layer:run.layer, path:run.path,
+      label: `${UTILITY_LAYERS[run.layer].label} · ${floor.rooms.find(room => room.id===run.roomId)?.name ?? floor.name}` })))
+    .sort((a,b) => Number(flaggedIds.has(`${b.level}:${b.id}`))-Number(flaggedIds.has(`${a.level}:${a.id}`))).slice(0,180)
+  const parsed = projectReviewSchema.safeParse({
+    project: brief.project.name?.trim() || 'Untitled villa', revision, date, plot: summary.plot, floors: summary.floors,
+    estimatedCost: cost.expected, rateVersion: cost.rateVersion, hero: render ? render.files.hero || undefined : undefined,
+    model: render ? render.files.glb || undefined : undefined, routes, issues: issues.slice(0,150), totalIssues: issues.length,
+  })
+  return parsed.success ? parsed.data : undefined
+}
+
 function currentCore(stage: StageId): Core {
   const { brief, pinned, layout, existing, result } = useStudio.getState()
   const configuration = brief.facadeDesign
@@ -123,7 +164,9 @@ function currentCore(stage: StageId): Core {
   const key = result ? geometryCostKey(result.design) : null
   const selection = key ? useFinishes.getState().entries[key] : undefined
   const cr = useCostResearch.getState()
-  const costResearch = (cr.acceptedSnapshot || Object.keys(cr.manualOverrides).length > 0 || cr.interiorSchedule)
+  const costResearch = (cr.acceptedSnapshot || Object.keys(cr.manualOverrides).length > 0 || cr.interiorSchedule ||
+    cr.scopeMode !== 'combined' || cr.location.city !== 'Pune' || cr.location.country !== 'IN' ||
+    cr.location.currency !== 'INR' || Object.keys(cr.location).length > 3)
     ? {
         acceptedSnapshot: cr.acceptedSnapshot ? structuredClone(cr.acceptedSnapshot) : null,
         manualOverrides: structuredClone(cr.manualOverrides),
@@ -179,7 +222,7 @@ const parseProject = (v: unknown): Project | null => {
   if (!core) return null
   const versions = Array.isArray(p.versions) ? p.versions.flatMap((x): Version[] => {
     const c = parseCore((x as Version)?.core)
-    return c && typeof (x as Version).id === 'string' ? [{ id: (x as Version).id, at: String((x as Version).at), label: String((x as Version).label ?? ''), core: c }] : []
+    return c && typeof (x as Version).id === 'string' ? [{ id: (x as Version).id, at: String((x as Version).at), label: String((x as Version).label ?? ''), core: c, summary: (x as Version).summary, review: projectReviewSchema.safeParse((x as Version).review).data }] : []
   }) : []
   return { id: p.id, name: p.name, createdAt: String(p.createdAt ?? new Date().toISOString()), updatedAt: String(p.updatedAt ?? new Date().toISOString()),
     draft: p.draft === true, core, summary: (p.summary as Summary) ?? null, versions }
@@ -195,15 +238,15 @@ function load(): { items: Project[]; currentId: string | null } {
 }
 
 /** write to storage; on a full disk drop the oldest versions first, then fail loudly */
-function persist(items: Project[], currentId: string | null): string | null {
+function persist(items: Project[], currentId: string | null): { items: Project[]; error: string | null } {
   const write = (list: Project[]) => globalThis.localStorage?.setItem(KEY, JSON.stringify({ items: list, currentId }))
-  try { write(items); return null } catch { /* fall through and trim */ }
-  let list = items
-  for (let keep = 10; keep >= 0; keep -= 5) {
-    list = list.map((p) => ({ ...p, versions: p.versions.slice(0, keep) }))
-    try { write(list); return null } catch { /* keep trimming */ }
+  try { write(items); return { items, error: null } } catch { /* Retry with less history. */ }
+  for (const keep of [10, 5, 1]) {
+    if (!items.some(project => project.versions.length > keep)) continue
+    const trimmed = items.map(project => project.versions.length > keep ? { ...project, versions: project.versions.slice(0, keep) } : project)
+    try { write(trimmed); return { items: trimmed, error: null } } catch { /* Keep trimming. */ }
   }
-  return 'This device has no room left to save. Delete a project you no longer need.'
+  return { items, error: 'This device has no room left to save. Delete a project you no longer need.' }
 }
 
 /** put a stored core into the working studio */
@@ -243,15 +286,20 @@ type ProjectsState = {
 }
 
 const initial = load()
+let flushAutosave: (() => void) | undefined
 
 export const useProjects = create<ProjectsState>((set, get) => {
-  const commit = (items: Project[], currentId: string | null) => { const error = persist(items, currentId); set({ items, currentId, error, lastSavedAt: error ? get().lastSavedAt : new Date().toISOString() }) }
-  const withVersion = (p: Project, core: Core, label: string, coalesce: boolean): Version[] => {
+  const commit = (items: Project[], currentId: string | null) => {
+    const persisted = persist(items, currentId)
+    set({ ...persisted, currentId, lastSavedAt: persisted.error ? get().lastSavedAt : new Date().toISOString() })
+  }
+  const withVersion = (p: Project, core: Core, label: string, coalesce: boolean, summary = p.summary, capture = true): Version[] => {
     const now = new Date()
     const last = p.versions[0]
+    const review = capture ? captureProjectReview(summary, core, label, now.toISOString()) : last?.review
     if (coalesce && last && last.label.startsWith('Auto-saved') && now.getTime() - new Date(last.at).getTime() < 120_000)
-      return [{ ...last, at: now.toISOString(), core }, ...p.versions.slice(1)]
-    return [{ id: uid(), at: now.toISOString(), label, core }, ...p.versions].slice(0, MAX_VERSIONS)
+      return [{ ...last, at: now.toISOString(), core, summary, review }, ...p.versions.slice(1)]
+    return [{ id: uid(), at: now.toISOString(), label, core, summary, review }, ...p.versions].slice(0, MAX_VERSIONS)
   }
   return {
     items: initial.items,
@@ -264,7 +312,7 @@ export const useProjects = create<ProjectsState>((set, get) => {
       const target = id ?? get().currentId
       set({ stage: id && id !== get().currentId ? get().stage : stage })
       if (!target) return
-      commit(get().items.map((p) => (p.id === target ? { ...p, updatedAt: new Date().toISOString(), core: { ...p.core, stage }, versions: withVersion(p, { ...p.core, stage }, `Stage: ${stageLabel(stage)}`, false) } : p)), get().currentId)
+      commit(get().items.map((p) => (p.id === target ? { ...p, updatedAt: new Date().toISOString(), core: { ...p.core, stage }, versions: withVersion(p, { ...p.core, stage }, `Stage: ${stageLabel(stage)}`, false, p.summary, false) } : p)), get().currentId)
     },
 
     save: (opts) => {
@@ -277,11 +325,11 @@ export const useProjects = create<ProjectsState>((set, get) => {
       const existing = items.find((p) => p.id === currentId)
       const name = (opts?.name ?? existing?.name ?? st.brief.project.name ?? '').trim() || 'Untitled villa'
       if (existing) {
-        const next: Project = { ...existing, name, draft: false, updatedAt: now, core, summary, versions: withVersion(existing, core, opts?.label ?? 'Saved', false) }
+        const next: Project = { ...existing, name, draft: false, updatedAt: now, core, summary, versions: withVersion(existing, core, opts?.label ?? 'Saved', false, summary) }
         commit(items.map((p) => (p.id === existing.id ? next : p)), existing.id)
         return next
       }
-      const created: Project = { id: uid(), name, createdAt: now, updatedAt: now, draft: false, core, summary, versions: [{ id: uid(), at: now, label: opts?.label ?? 'Saved', core }] }
+      const created: Project = { id: uid(), name, createdAt: now, updatedAt: now, draft: false, core, summary, versions: [{ id: uid(), at: now, label: opts?.label ?? 'Saved', core, summary, review: captureProjectReview(summary, core, opts?.label ?? 'Saved', now) }] }
       commit([created, ...items], created.id)
       return created
     },
@@ -298,21 +346,21 @@ export const useProjects = create<ProjectsState>((set, get) => {
       if (existing) {
         if (JSON.stringify(existing.core) === JSON.stringify(core)) return
         const tag = label ? label : 'Auto-saved'
-        const next: Project = { ...existing, updatedAt: now, core, summary, versions: withVersion(existing, core, tag, !label) }
+        const next: Project = { ...existing, updatedAt: now, core, summary, versions: withVersion(existing, core, tag, !label, summary) }
         commit(items.map((p) => (p.id === existing.id ? next : p)), existing.id)
         return
       }
       const created: Project = { id: uid(), name: (st.brief.project.name ?? '').trim() || 'Untitled villa', createdAt: now, updatedAt: now, draft: true, core, summary,
-        versions: [{ id: uid(), at: now, label: 'Auto-saved', core }] }
+        versions: [{ id: uid(), at: now, label: 'Auto-saved', core, summary, review: captureProjectReview(summary, core, 'Auto-saved', now) }] }
       commit([created, ...items], created.id)
     },
 
     open: (id) => {
+      flushAutosave?.()
       const p = get().items.find((x) => x.id === id)
       if (!p) return null
       applyCore(p.core)
-      set({ currentId: id, stage: p.core.stage })
-      persist(get().items, id)
+      set({ ...persist(get().items, id), currentId: id, stage: p.core.stage })
       return p
     },
 
@@ -322,8 +370,9 @@ export const useProjects = create<ProjectsState>((set, get) => {
       const p = get().items.find((x) => x.id === id)
       if (!p) return null
       const now = new Date().toISOString()
-      const copy: Project = { ...structuredClone(p), id: uid(), name: `${p.name} (copy)`, createdAt: now, updatedAt: now, draft: false,
-        versions: [{ id: uid(), at: now, label: `Copied from ${p.name}`, core: structuredClone(p.core) }] }
+      const core = structuredClone(p.core)
+      const copy: Project = { ...p, id: uid(), name: `${p.name} (copy)`, createdAt: now, updatedAt: now, draft: false, core,
+        versions: [{ id: uid(), at: now, label: `Copied from ${p.name}`, core, summary: p.summary, review: p.versions[0]?.review }] }
       commit([copy, ...get().items], get().currentId)
       return copy.id
     },
@@ -331,51 +380,84 @@ export const useProjects = create<ProjectsState>((set, get) => {
     remove: (id) => commit(get().items.filter((p) => p.id !== id), get().currentId === id ? null : get().currentId),
 
     restore: (id, versionId) => {
-      const p = get().items.find((x) => x.id === id)
-      const v = p?.versions.find((x) => x.id === versionId)
-      if (!p || !v) return false
-      // the state being replaced is kept, so a restore can itself be undone
-      const before: Version = { id: uid(), at: new Date().toISOString(), label: 'Before restore', core: p.core }
-      const next: Project = { ...p, core: v.core, updatedAt: new Date().toISOString(), versions: [before, ...p.versions].slice(0, MAX_VERSIONS) }
+      const selected = get().items.find(x => x.id === id)?.versions.find(x => x.id === versionId)
+      if (!selected) return false
+      flushAutosave?.()
+      const p = get().items.find(x => x.id === id)!
+      const v = selected
+      const at = new Date().toISOString()
+      const before: Version = { id: uid(), at, label: 'Before restore', core: p.core, summary: p.summary, review: p.versions[0]?.review }
       applyCore(v.core)
       useStudio.getState().run()
       set({ stage: v.core.stage })
-      commit(get().items.map((x) => (x.id === id ? { ...next, summary: summarise() ?? next.summary } : x)), id)
+      const summary = summarise() ?? v.summary ?? p.summary
+      const restored: Version = { ...v, id: uid(), at, label: 'Restored version', summary }
+      const next: Project = { ...p, core: v.core, summary, updatedAt: at, versions: [restored, before, ...p.versions].slice(0, MAX_VERSIONS) }
+      commit(get().items.map(x => x.id === id ? next : x), id)
       return true
     },
 
-    startNew: () => { useSocialImpact.getState().clear(); useWaterIntelligence.getState().clear(); useReference.getState().clear(); set({ currentId: null, stage: 'concept' }) },
+    startNew: () => { flushAutosave?.(); useSocialImpact.getState().clear(); useWaterIntelligence.getState().clear(); useReference.getState().clear(); set({ currentId: null, stage: 'concept' }) },
   }
 })
 
 /** keep the open project saved after every major change: a new direction, a plan edit, a brief change, a locked structure */
-let timer: ReturnType<typeof setTimeout> | undefined
 let pendingLabel: string | undefined
 export function noteChange(label: string) { pendingLabel = label }
 export function startAutosave(): () => void {
-  let last = ''
-  const sign = () => {
-    const s = useStudio.getState()
-    const cr = useCostResearch.getState()
-    return JSON.stringify([
-      s.pinned, s.layout, s.existing, s.brief.site, s.brief.rooms, s.brief.levels, s.brief.style, s.brief.project.name, s.brief.solar,
-      s.brief.finish, s.brief.specs, s.brief.facadeDesign,
-      cr.acceptedSnapshot?.id, Object.keys(cr.manualOverrides).length, cr.scopeMode, cr.location?.city,
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let lastDesign: Result['design'] | undefined
+  let finishKey = ''
+  const readInputs = () => {
+    const studio = useStudio.getState()
+    const design = studio.result?.design
+    if (design && design !== lastDesign) {
+      lastDesign = design
+      finishKey = geometryCostKey(design)
+    }
+    const rates = useCostResearch.getState()
+    return [
+      studio.brief, studio.pinned, studio.layout, studio.existing, design,
+      design ? useFinishes.getState().entries[finishKey] : undefined,
+      rates.acceptedSnapshot, rates.manualOverrides, rates.interiorSchedule, rates.scopeMode, rates.location,
       useReference.getState().document, useWaterIntelligence.getState().document, useSocialImpact.getState().document,
-    ])
+    ]
   }
-  last = sign()
-  const onChange = () => {
-    const now = sign()
-    if (now === last) return
-    last = now
+  let previous = readInputs()
+  let projectId = useProjects.getState().currentId
+  const flush = () => {
+    if (timer === undefined) return
     clearTimeout(timer)
-    timer = setTimeout(() => { const label = pendingLabel; pendingLabel = undefined; useProjects.getState().autoSave(label) }, 1500)
+    timer = undefined
+    const label = pendingLabel
+    pendingLabel = undefined
+    const projects = useProjects.getState()
+    if (projects.currentId === projectId) projects.autoSave(label)
   }
-  const unsubStudio = useStudio.subscribe(onChange)
-  const unsubReference = useReference.subscribe(onChange)
-  const unsubWater = useWaterIntelligence.subscribe(onChange)
-  const unsubImpact = useSocialImpact.subscribe(onChange)
-  const unsubCost = useCostResearch.subscribe(onChange)
-  return () => { clearTimeout(timer); unsubStudio(); unsubReference(); unsubWater(); unsubImpact(); unsubCost() }
+  flushAutosave = flush
+  const onChange = () => {
+    const next = readInputs()
+    if (next.every((value, index) => value === previous[index])) return
+    previous = next
+    clearTimeout(timer)
+    projectId = useProjects.getState().currentId
+    timer = setTimeout(flush, 1500)
+  }
+  const subscriptions = [
+    useStudio.subscribe(onChange), useFinishes.subscribe(onChange), useReference.subscribe(onChange),
+    useWaterIntelligence.subscribe(onChange), useSocialImpact.subscribe(onChange), useCostResearch.subscribe(onChange),
+    useProjects.subscribe((current, prior) => {
+      if (current.currentId === prior.currentId) return
+      clearTimeout(timer)
+      timer = undefined
+      pendingLabel = undefined
+      previous = readInputs()
+    }),
+  ]
+  return () => {
+    clearTimeout(timer)
+    if (flushAutosave === flush) flushAutosave = undefined
+    pendingLabel = undefined
+    subscriptions.forEach(unsubscribe => unsubscribe())
+  }
 }

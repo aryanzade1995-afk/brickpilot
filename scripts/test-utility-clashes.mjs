@@ -8,6 +8,8 @@ import { utilityFloor } from '../src/lib/utilities/plan.ts'
 import { detectClashes, createClashCache, reviewClash, applyClashReview, parseClashReviews } from '../src/lib/utilities/clashes.ts'
 import { CLASH_RULES } from '../src/lib/utilities/clashRules.ts'
 import { segmentDistance, segmentPolygon } from '../src/lib/utilities/clashGeometry.ts'
+import { previewClashDetour } from '../src/lib/utilities/routeReview.ts'
+import { applyUtilityPlanning, emptyPlanning } from '../src/lib/utilities/planning.ts'
 import { clashCsv } from '../src/lib/utilities/clashReport.ts'
 
 const design = generate(compile(defaultBrief())), base = utilityFloor(design, 0)
@@ -18,6 +20,29 @@ const wire = run('w', 'electrical', [[400, 1000], [2400, 1000]], { circuitId: 'L
 const drain = run('d', 'drainage', [[1400, 400], [1400, 1800]], { fixtureId: 'drain', stackId: 'stack', diameter: 50 })
 const supply = run('s', 'water_supply', [[1400, 400], [1400, 1800]], { networkId: 'cold', service: 'cold', fromSymbolId: 'source', toSymbolId: 'tap', diameter: 20 })
 const only = (...ids) => CLASH_RULES.filter(r => ids.includes(r.id))
+
+test('a checked detour preserves endpoints, clears the clash and leaves the current drawing untouched', () => {
+  const point = (id, position, networkId='cold') => ({ id, layer: 'water_supply', type: 'water_outlet', position, roomId: 'bath', roomIds: ['bath'],
+    fixtureId: null, mount: { elevationMm: 600 }, networkId, service: 'cold' })
+  const horizontal = run('horizontal','water_supply', [[600,1000],[3600,1000]], { networkId:'cold', service:'cold', fromSymbolId:'a', toSymbolId:'b', diameter:20 })
+  const crossing = run('crossing','water_supply', [[2000,650],[2000,1300]], { networkId:'cold-other', service:'cold', fromSymbolId:'c', toSymbolId:'d', diameter:20 })
+  const model = { ...empty, floor: { ...empty.floor, shafts: [], footprint: [room.rect], columns: [] }, fixtures: [],
+    utilities: [horizontal,crossing], symbols: [point('a',horizontal.path[0]),point('b',horizontal.path[1]),point('c',crossing.path[0],'cold-other'),point('d',crossing.path[1],'cold-other')],
+    waterNetworks: [{ id:'cold', service:'cold', branchDiameterMm:20, sourceIds:['a','c'], outlets:['b'], valves:[], material:'CPVC' }, { id:'cold-other', service:'cold', branchDiameterMm:20, sourceIds:['c'], outlets:['d'], valves:[], material:'CPVC' }] }
+  const checks = detectClashes(model)
+  const issue = checks.find(check => check.ruleId==='water-crossing')
+  assert.equal(issue?.certainty,'concept-model')
+  const input = emptyPlanning()
+  const evaluate = next => applyUtilityPlanning(model,next).model
+  const candidate = previewClashDetour(model,model,input,issue,checks,evaluate)
+  assert.ok(candidate)
+  assert.equal(candidate.remaining,0)
+  const original = model.utilities.find(item => item.id === candidate.id)
+  assert.deepEqual(candidate.path[0],original.path[0])
+  assert.deepEqual(candidate.path.at(-1),original.path.at(-1))
+  assert.equal(input.runs.length,0)
+  assert.ok(detectClashes(model).some(check => check.id===issue.id))
+})
 
 test('finite segment geometry handles crossings, points, parallel and skew lines and polygon containment', () => {
   assert.equal(segmentDistance([0, 0, 0], [10, 0, 0], [5, -5, 0], [5, 5, 0]).distance, 0)

@@ -1,3 +1,5 @@
+import { clashItemElevations, clashTypeLabel, detectClashes, type Clash } from '@/lib/utilities/clashes.ts'
+import { previewClashDetour } from '@/lib/utilities/routeReview.ts'
 import { resolveDrainageFloor } from '@/lib/utilities/sharedDrainage.ts'
 import { traceSelection, connectionDescription } from '@/lib/utilities/planning.ts'
 import { UtilityPointEditor } from './UtilityPointEditor.tsx'
@@ -35,7 +37,7 @@ const pathLength = (p: Point[]) => p.reduce((n, b, i) => n + (i ? Math.hypot(b.x
 const rectPath = (r: Rect) => `M${r.x} ${r.y}h${r.w}v${r.h}h${-r.w}Z`
 
 type HoverInfo = UtilityHoverInfo
-type SheetProps = { model: UtilityFloor; box: Box; visible: Record<UtilityLayer, boolean>; room: string; circuit: string; zone: string; water: string; showCoverage: boolean; showEvacuation: boolean; selected: string | null; scale: number; drainageTechnical?: boolean; exporting?: boolean; project: string; drawingDocument?: DrawingDocument; onSelect?: (id: string) => void; onHover?: (info: HoverInfo | null, x?: number, y?: number) => void; svgRef?: React.Ref<SVGSVGElement> }
+type SheetProps = { review?: { clash: Clash; path?: Point[] }; model: UtilityFloor; box: Box; visible: Record<UtilityLayer, boolean>; room: string; circuit: string; zone: string; water: string; showCoverage: boolean; showEvacuation: boolean; selected: string | null; scale: number; drainageTechnical?: boolean; exporting?: boolean; project: string; drawingDocument?: DrawingDocument; onSelect?: (id: string) => void; onHover?: (info: HoverInfo | null, x?: number, y?: number) => void; svgRef?: React.Ref<SVGSVGElement> }
 const wireLabel = (wire: string) => wire.replace('mm2', ' mm²')
 function DrainageNodeGlyph({ node, color, technical }: { node: DrainageNode; color: string; technical: boolean }) {
   if (technical) {
@@ -330,6 +332,20 @@ function UtilitySheet(props: SheetProps) {
       <text x={r.x} y={sheetY + footerHeight - 250}>{t('Concept checks only. This is not a compliance certificate.')}</text>
     </g>}
 
+    {props.review && <g pointerEvents="none">
+      {[props.review.clash.itemA, props.review.clash.itemB].map((id, index) => {
+        const color = index === 0 ? '#a05e3d' : '#586992'
+        const run = model.utilities.find(item => item.id === id)
+        const symbol = model.symbols.find(item => item.id === id)
+        const wall = model.wallSections.find(item => item.id === id)
+        if (run) return <polyline key={id} points={run.path.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke={color} strokeWidth={4} vectorEffect="non-scaling-stroke" />
+        if (symbol) return <circle key={id} cx={symbol.position.x} cy={symbol.position.y} r={11/scale} fill="none" stroke={color} strokeWidth={3} vectorEffect="non-scaling-stroke" />
+        if (wall) return <line key={id} x1={wall.a.x} y1={wall.a.y} x2={wall.b.x} y2={wall.b.y} stroke={color} strokeWidth={4} vectorEffect="non-scaling-stroke" />
+        return null
+      })}
+      {props.review.path && <polyline points={props.review.path.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke="#417364" strokeWidth={4} strokeDasharray="7 4" vectorEffect="non-scaling-stroke" />}
+      <circle cx={props.review.clash.position.x} cy={props.review.clash.position.y} r={14/scale} fill="none" stroke="#231f20" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+    </g>}
   </svg>
 }
 
@@ -374,6 +390,24 @@ export function UtilityPlanViewer({ model: sourceModel, models, project, reviewS
     const aspect = width / height, center = rectCenter(r), w = Math.max(baseBox.w, baseBox.h * aspect), h = w / aspect
     return { x: center.x - w / 2, y: center.y - h / 2, w, h }
   }, [r, width, height, baseBox.w, baseBox.h])
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const [clashId, setClashId] = useState('')
+  const [detour, setDetour] = useState<{ model: UtilityFloor; value: NonNullable<ReturnType<typeof previewClashDetour>> } | null>(null)
+  const clashes = useMemo(() => reviewOpen ? detectClashes(model) : [], [reviewOpen, model])
+  const activeClash = clashes.find(issue => issue.id === clashId)
+  const elevations = useMemo(() => activeClash ? clashItemElevations(model, activeClash) : [], [model, activeClash])
+  const candidate = activeClash && detour?.model === model ? detour.value : null
+  const evaluateDetour = (issue: Clash) => previewClashDetour(drawing.model, model, drawingDoc.planning, issue, clashes,
+    next => withElectricalDesign(resolveDrainageFloor(drawing.model, drawingDoc.drainage, next).model, drawingDoc.electrical))
+  const focusClash = (id: string) => {
+    setClashId(id); setDetour(null); setSessionMessage('')
+    const issue = clashes.find(item => item.id === id)
+    if (!issue) return
+    setRiserOpen(false); setSheetOpen(false)
+    setRoom('all'); setSelected(null); setTooltip(null)
+    const w = 4200, h = w * height / width
+    setBox({ x: issue.position.x-w/2, y: issue.position.y-h/2, w, h })
+  }
   const current = box ?? fit, scale = width / current.w
   const run = model.utilities.find(u => u.id === selected)
   const selectedCircuit = model.circuits.find(c => selected === `circuit:${c.id}`)
@@ -432,17 +466,31 @@ export function UtilityPlanViewer({ model: sourceModel, models, project, reviewS
   }
   const drainageRooms = model.floor.rooms.filter(r => model.drainageDesign?.fixtures.some(f => f.roomId === r.id))
   const sheet = { model, drawingDocument: drawingDoc, visible, room, circuit, zone, water, showCoverage, showEvacuation, selected: traceSelection(model, selected), project, drainageTechnical }
-  const sheetResult = useMemo(() => { try { return { pages: buildDrawingSheets(model, drawingDoc, drawingDoc.activeLayer, []), error: '' } } catch (e) { return { pages: [], error: (e as Error).message } } }, [model, drawingDoc])
+  const sheetResult = useMemo(() => {
+    if (!sheetOpen) return { pages: [], error: '' }
+    try { return { pages: buildDrawingSheets(model, drawingDoc, drawingDoc.activeLayer), error: '' } }
+    catch (e) { return { pages: [], error: (e as Error).message } }
+  }, [sheetOpen, model, drawingDoc])
   const modelSignature = useMemo(() => sourceSignature(drawing.model), [drawing.model])
-  const snapshot: UtilityDrawingProject = { format: 'formstead-utility-project', version: 1, savedAt: new Date().toISOString(), sourceSignature: modelSignature, model: drawing.model, document: drawingDoc, reviews: {}, view: { room, circuit, zone, water, showClashes: false, showCoverage, showEvacuation, mode: '2d', sheetOpen, showClashes3D: false, showElectrical3D: false, showWater3D: false, showHotWater: true, seeThroughWalls: false, seeThroughFloor: false, showRoomNames3D: false, selected } }
-  const session = useRef({ snapshot })
-  useEffect(() => { session.current = { snapshot } }, [snapshot])
+  const snapshot = useMemo<UtilityDrawingProject>(() => ({ format: 'formstead-utility-project', version: 1, savedAt: new Date().toISOString(), sourceSignature: modelSignature, model: drawing.model, document: drawingDoc, reviews: {}, view: { room, circuit, zone, water, showClashes: false, showCoverage, showEvacuation, mode: '2d', sheetOpen, showClashes3D: false, showElectrical3D: false, showWater3D: false, showHotWater: true, seeThroughWalls: false, seeThroughFloor: false, showRoomNames3D: false, selected } }),
+    [modelSignature, drawing.model, drawingDoc, room, circuit, zone, water, showCoverage, showEvacuation, sheetOpen, selected])
+  const session = useRef(snapshot)
+  useEffect(() => { session.current = snapshot }, [snapshot])
   useEffect(() => {
-    const timer = setInterval(() => { try { localStorage.setItem(`formstead.utility-session.v1:${reviewScope}`, JSON.stringify(session.current.snapshot)); setSessionMessage('Session saved on this device.') } catch { setSessionMessage('Session storage is unavailable. Save project JSON to keep your drawing.') } }, 30000)
+    let saved: UtilityDrawingProject | undefined
+    const timer = setInterval(() => {
+      const current = session.current
+      if (current === saved) return
+      try {
+        localStorage.setItem(`formstead.utility-session.v1:${reviewScope}`, JSON.stringify(current))
+        saved = current
+        setSessionMessage('Session saved on this device.')
+      } catch { setSessionMessage('Session storage is unavailable. Save project JSON to keep your drawing.') }
+    }, 30000)
     return () => clearInterval(timer)
   }, [reviewScope])
   useEffect(() => { if (helpOpen) helpDialog.current?.showModal(); else helpDialog.current?.close() }, [helpOpen])
-  const saveProject = () => { try { parseUtilityDrawing(session.current.snapshot); saveBlob(new Blob([JSON.stringify(session.current.snapshot, null, 2)], { type: 'application/json' }), `${drawingDoc.settings.projectCode}-utility-project.json`); setSessionMessage('Project JSON downloaded.') } catch { setError('This utility snapshot could not be saved. Your source project is unchanged.') } }
+  const saveProject = () => { try { parseUtilityDrawing(snapshot); saveBlob(new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' }), `${drawingDoc.settings.projectCode}-utility-project.json`); setSessionMessage('Project JSON downloaded.') } catch { setError('This utility snapshot could not be saved. Your source project is unchanged.') } }
   const restoreProject = (saved: UtilityDrawingProject) => {
     drawing.load(saved); setRoom(saved.view.room); setCircuit(saved.view.circuit); setZone(saved.view.zone); setWater(saved.view.water)
     setShowCoverage(saved.view.showCoverage); setShowEvacuation(saved.view.showEvacuation)
@@ -453,16 +501,19 @@ export function UtilityPlanViewer({ model: sourceModel, models, project, reviewS
     if (exportBusy) return
     setExportBusy(kind); setError('')
     try {
-      const pages = sheetResult.pages, currentSheet = pages[page] ?? pages[0]
-      if (!currentSheet) throw new Error(sheetResult.error || 'There are no sheets to export.')
-      if (kind === 'pdf') await downloadVectorSheets(pages, currentSheet.number)
-      else if (kind === 'png') await downloadSheetPng(currentSheet, drawingDoc.settings.dpi)
-      else if (kind === 'svg') downloadSheetSvg(currentSheet)
-      else if (kind === 'dxf') downloadUtilityDxf(model, drawingDoc)
-      else {
+      if (kind === 'dxf') {
+        downloadUtilityDxf(model, drawingDoc)
+      } else if (kind === 'all') {
         const all = structuredClone(drawingDoc); for (const key of DRAWING_LAYERS) all.layers[key].visible = true
         const pages = [...DRAWING_LAYERS.flatMap(key => buildDrawingSheets(model, all, key)), ...buildDrawingSheets(model, all, 'coordination')]
         await downloadVectorSheets(pages, `${drawingDoc.settings.projectCode}-utility-sheet-set`)
+      } else {
+        const pages = sheetOpen ? sheetResult.pages : buildDrawingSheets(model, drawingDoc, drawingDoc.activeLayer)
+        const currentSheet = pages[page] ?? pages[0]
+        if (!currentSheet) throw new Error(sheetResult.error || 'There are no sheets to export.')
+        if (kind === 'pdf') await downloadVectorSheets(pages, currentSheet.number)
+        else if (kind === 'png') await downloadSheetPng(currentSheet, drawingDoc.settings.dpi)
+        else downloadSheetSvg(currentSheet)
       }
     } catch (e) { setError((e as Error).message || 'The drawing could not be exported. Please try a smaller sheet or SVG.') } finally { setExportBusy('') }
   }
@@ -492,6 +543,55 @@ export function UtilityPlanViewer({ model: sourceModel, models, project, reviewS
     </div>
       <ExportDropdown label="Download utility plan" title="Download utility plan" items={[{ id: 'pdf', label: 'Vector sheet PDF', ext: '.pdf', onExport: () => exportDrawing('pdf') }, { id: 'png', label: 'Export PNG', ext: '.png', onExport: () => exportDrawing('png') }, { id: 'svg', label: 'Export SVG', ext: '.svg', onExport: () => exportDrawing('svg') }, { id: 'dxf', label: 'Export DXF', ext: '.dxf', onExport: () => exportDrawing('dxf') }, { id: 'all', label: 'Export all sheets PDF', ext: '.pdf', onExport: () => exportDrawing('all') }]} />
     </div>
+    <details className="mb-4 border border-line bg-bg-raised p-4" onToggle={event => setReviewOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-sm font-medium">Coordination review{reviewOpen ? ` · ${clashes.length} checks to review` : ''}</summary>
+      {reviewOpen && (clashes.length ? <div className="mt-3 grid gap-3">
+        <label className="grid gap-1 text-xs text-ink-dim">Choose an issue to locate it on the plan
+          <select value={activeClash?.id ?? ''} className="min-w-0 border border-line bg-bg px-3 py-2 text-ink" onChange={e => focusClash(e.target.value)}>
+            <option value="">Select a clash</option>
+            {clashes.map(issue => <option key={issue.id} value={issue.id}>{issue.severity} · {clashTypeLabel(issue.type)} · {issue.rule}</option>)}
+          </select>
+        </label>
+        {activeClash && <div className="space-y-3">
+          <p className="text-sm text-ink-dim">{activeClash.suggestion}</p>
+          <dl className="grid gap-2 sm:grid-cols-2">{([activeClash.itemA, activeClash.itemB]).map((id, index) => {
+            const layer = index === 0 ? activeClash.layerA : activeClash.layerB
+            const elevation = elevations[index]
+            const wall = model.wallSections.find(item => item.id === id)
+            const symbol = model.symbols.find(item => item.id === id)
+            const route = model.utilities.find(item => item.id === id)
+            const value = wall ? `${Math.round(wall.base)}–${Math.round(wall.base+wall.height)} mm wall extent` :
+              typeof elevation === 'number' ? `${Math.round(elevation).toLocaleString()} mm relative to the floor datum` :
+              symbol ? 'Verify the fixture or device mounting height.' :
+              route?.layer === 'drainage' ? 'Verify the pipe invert elevation at the crossing.' :
+              route ? 'Verify the run height at the crossing.' : 'Verify the elevation at this location.'
+            return <div key={id} className="border-l-4 bg-bg-inset p-3 text-xs" style={{ borderColor: index === 0 ? '#a05e3d' : '#586992' }}>
+              <dt>{wall ? 'Wall section' : `${t(UTILITY_LAYERS[layer].label)} · ${symbol?.type ?? (route ? 'Route' : 'Building element')}`}</dt>
+              <dd className="mt-1 text-ink-dim">{value}</dd>
+            </div>
+          })}</dl>
+          <div className="flex flex-wrap items-center gap-2">
+            <button className={button} type="button" onClick={() => host.current?.scrollIntoView({ block: 'center' })}>View highlighted objects</button>
+            {activeClash.certainty === 'concept-model' && !candidate && <button className={button} type="button" onClick={() => {
+              const value = evaluateDetour(activeClash)
+              setDetour(value ? { model, value } : null)
+              setSessionMessage(value ? '' : 'No checked detour is available within this room.')
+            }}>Preview detour</button>}
+            {candidate && <>
+              <button className={button} type="button" onClick={() => {
+                const checked = evaluateDetour(activeClash)
+                if (!checked) return
+                changeDrawing(doc => { doc.planning = checked.input })
+                setDetour(null); setClashId(''); setSessionMessage('Detour applied. Use drawing undo to revert.')
+              }}>Apply detour</button>
+              <button className={button} type="button" onClick={() => setDetour(null)}>Cancel preview</button>
+              <span className="text-xs text-ink-dim">Dashed green route · {candidate.remaining} checks remain across this floor</span>
+            </>}
+          </div>
+        </div>}
+        {sessionMessage && <p role="status" className="text-xs text-ink-dim">{sessionMessage}</p>}
+      </div> : <p className="mt-2 text-sm text-ink-dim">No clashes flagged on this floor.{sessionMessage && ` ${sessionMessage}`}</p>)}
+    </details>
     {riserOpen && <div className="mb-3 flex flex-wrap gap-2">{DRAWING_LAYERS.map(key => <button key={key} className={`${button} ${visible[key] ? 'bg-accent text-bg' : ''}`} aria-pressed={visible[key]} onClick={() => changeDrawing(d => { d.layers[key].visible = !d.layers[key].visible })}>{t(UTILITY_LAYERS[key].label)}</button>)}</div>}
     {riserOpen && <UtilityRiserDiagram models={drawing.imported ? [model] : models.map(m => m.floor.level === model.floor.level ? model : m)} visible={visible} currentLevel={model.floor.level} project={project} />}
     {sheetOpen && <UtilityDrawingWorkbench model={model} document={drawingDoc} change={changeDrawing} sheets={sheetResult.pages} sheetError={sheetResult.error} busy={exportBusy} onExport={exportDrawing} onSave={saveProject} onLoad={loadProject} onHelp={() => setHelpOpen(true)} undo={drawing.undo} redo={drawing.redo} canUndo={drawing.canUndo} canRedo={drawing.canRedo} onPrint={printDrawing} />}
@@ -581,7 +681,7 @@ export function UtilityPlanViewer({ model: sourceModel, models, project, reviewS
               onPointerDown={e => { pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY }); gesture.current = { ...gestureNow(), travel: 0, moved: false, run: (e.target as Element).closest('[data-run-id]')?.getAttribute('data-run-id') ?? null }; e.currentTarget.setPointerCapture(e.pointerId); setTooltip(null) }}
               onPointerMove={e => { if (!pointers.current.has(e.pointerId) || !gesture.current) return; const before = gesture.current; pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY }); const now = gestureNow(), dx = now.x - before.x, dy = now.y - before.y; setBox(b => { const old = b ?? fit; return { ...old, x: old.x - dx * old.w / width, y: old.y - dy * old.h / height } }); if (now.distance && before.distance) zoom(before.distance / now.distance); gesture.current = { ...before, ...now, travel: before.travel + Math.hypot(dx, dy), moved: before.moved || before.travel + Math.hypot(dx, dy) > 5 || pointers.current.size > 1 } }}
               onPointerUp={e => { const g = gesture.current; pointers.current.delete(e.pointerId); if (g && !g.moved) { if (placing && pickPosition.current) { const bounds = e.currentTarget.getBoundingClientRect(); pickPosition.current({ x: Math.round(current.x + (e.clientX - bounds.left) / bounds.width * current.w), y: Math.round(current.y + (e.clientY - bounds.top) / bounds.height * current.h) }); setPlacing(false); pickPosition.current = null; document.getElementById('utility-point-editor')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }) } else select(g.run) }; gesture.current = pointers.current.size ? { ...gestureNow(), travel: 0, moved: true, run: null } : null }} onPointerCancel={e => { pointers.current.delete(e.pointerId); gesture.current = null }}>
-              <UtilitySheet {...sheet} box={current} scale={scale} onSelect={select} onHover={hover} />
+              <UtilitySheet {...sheet} review={activeClash ? { clash: activeClash, path: candidate?.path } : undefined} box={current} scale={scale} onSelect={select} onHover={hover} />
             </div>
             <div className="absolute right-3 top-3 flex gap-1">{[['−', 'Zoom out', 1.25], ['+', 'Zoom in', .8], ['↗', 'Fit drawing', 0]].map(([label, name, factor]) => <button key={String(name)} className={`${button} min-w-11 bg-bg-raised`} aria-label={t(String(name))} onClick={() => factor ? zoom(Number(factor)) : setBox(null)}>{label}</button>)}</div>
             <details className="absolute bottom-3 right-3 max-h-[300px] max-w-[250px] overflow-y-auto border border-line bg-bg-raised p-3 text-xs"><summary className="flex min-h-11 cursor-pointer items-center">{t('Legend')}</summary><div className="mt-3 space-y-2">{legend.map((entry, i) => <div key={i} className="flex items-center gap-2"><svg viewBox="-14 -14 28 28" width={24} height={24} aria-hidden="true">{entry.symbol ? <UtilitySymbolGlyph type={entry.symbol} color={entry.color} /> : <path d="M-12 0h24" stroke={entry.color} strokeWidth={2} strokeDasharray={entry.dash ?? undefined} />}</svg><span style={{ color: entry.color }}>{t(entry.label)}</span></div>)}<p className="text-ink-faint">{t('Drainage arrows show flow; wire bridges show crossings without junctions.')}</p></div></details>

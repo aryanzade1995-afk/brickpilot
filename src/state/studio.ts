@@ -33,6 +33,7 @@ import { generateExisting } from '@/lib/engine/generateExisting.ts'
 import type { ExistingStructure } from '@/lib/engine/planner/types.ts'
 import { layoutSignature, type LayoutDoc } from '@/lib/plan/layout.ts'
 import { extractLayout } from '@/lib/plan/layout.ts'
+import { sameRect } from '@/lib/plan/rects.ts'
 import { commit as commitLayout, replanNearby, type Notice, type OpResult } from '@/lib/plan/ops.ts'
 import { parseLayout } from '@/lib/plan/parse.ts'
 import { geometryCostKey } from '@/lib/cost/quantities.ts'
@@ -147,16 +148,18 @@ function pinnedPlan(model: CanonicalModel, pinned: PinnedDir): Design {
   return plan.massingType === pinned.massing ? plan : generate(model, { massing: pinned.massing,planner,formVersion:pinned.formVersion })
 }
 
-export type PlanOpOutcome = { ok: true; message: string; notes: Notice[]; layout: LayoutDoc | null; before: LayoutDoc | null } | { ok: false; reason: string }
+export type PlanOpOutcome =
+  | { ok: true; message: string; notes: Notice[]; layout: LayoutDoc | null; before: LayoutDoc | null; preview?: Result; apply?: () => PlanOpOutcome }
+  | { ok: false; reason: string }
 
-let baseMemo: { key: string; plan: Design | null } | null = null
+let baseMemo: { brief: Brief; pinned: PinnedDir | null; existing: StudioState["existing"]; plan: Design | null } | null = null
 /** the plan a layout stands on; cached because every edit asks for it */
 function basePlanOf(brief: Brief, pinned: PinnedDir | null, existing: { structure: ExistingStructure; seed: number } | null): Design | null {
+  if (!pinned && !existing) return null
+  if (baseMemo?.brief === brief && baseMemo.pinned === pinned && baseMemo.existing === existing) return baseMemo.plan
   const model = compile(brief)
-  const key = JSON.stringify([model.seed, pinned && [pinned.massing, pinned.seed, pinned.planSeed, pinned.planner, pinned.planFamily, pinned.recipe,pinned.formVersion], existing])
-  if (baseMemo?.key === key) return baseMemo.plan
   const plan = existing ? (generateExisting(model, existing.structure, existing.seed).design ?? null) : pinned ? pinnedPlan(model, pinned) : null
-  baseMemo = { key, plan }
+  baseMemo = { brief, pinned, existing, plan }
   return plan
 }
 
@@ -282,16 +285,18 @@ function parseExisting(value: unknown): { structure: ExistingStructure; seed: nu
 
 function assemble(brief: Brief, pinned: PinnedDir | null, inspiration: InspirationPreferences | null,
   history: ShapeFingerprintRecord[], limits: VillaDiversityLimits, existing: { structure: ExistingStructure; seed: number } | null = null,
-  layout: LayoutDoc | null = null) {
-  const model = compile(brief)
-  // Existing Structure Mode plans around what is built; otherwise the normal planner runs
-  const fromStructure = existing ? generateExisting(model, existing.structure, existing.seed).design : null
-  let plan = fromStructure ?? (pinned ? pinnedPlan(model, pinned) : generate(model,{formVersion:SITE_FORM_VERSION}))
-  // the person's room edits stand on exactly the plan they were made on; any other plan ignores them
-  let layoutUsed: LayoutDoc | null = null
-  if (layout && layout.signature === layoutSignature(plan)) {
-    const edited = commitLayout(plan, layout)
-    if (edited.ok) { plan = edited.design; layoutUsed = layout }
+  layout: LayoutDoc | null = null, checkedPlan?: Design) {
+  let plan = checkedPlan
+  let layoutUsed = checkedPlan ? layout : null
+  if (!plan) {
+    const model = compile(brief)
+    const fromStructure = existing ? generateExisting(model, existing.structure, existing.seed).design : null
+    plan = fromStructure ?? (pinned ? pinnedPlan(model, pinned) : generate(model, { formVersion: SITE_FORM_VERSION }))
+    // A saved edit belongs to the exact plan it was made on.
+    if (layout && layout.signature === layoutSignature(plan)) {
+      const edited = commitLayout(plan, layout)
+      if (edited.ok) { plan = edited.design; layoutUsed = layout }
+    }
   }
   if(pinned?.balconyExtent==='full-slab')plan={...plan,balconyExtent:'full-slab'}
   if(pinned?.setbackBalcony)plan=withSetbackBalcony(plan)
@@ -330,32 +335,44 @@ function runPlanOp(get: () => StudioState, set: Setter, run: (layout: LayoutDoc,
     layout = re.layout
     if (re.notes.length) message = `${message} ${re.notes.join(' ')}`
     // the rooms the replan changed count as affected too, so their sizes and floor rules are re-reported
-    const was = new Map(start.floors.flatMap((f) => f.rooms.map((r) => [`${f.level}:${r.id}`, JSON.stringify(r.rect)] as const)))
-    affected = [...affected, ...layout.floors.flatMap((f) => f.rooms.filter((r) => was.get(`${f.level}:${r.id}`) !== JSON.stringify(r.rect)).map((r) => r.id))]
+    const was = new Map(start.floors.flatMap((f) => f.rooms.map((r) => [`${f.level}:${r.id}`, r.rect] as const)))
+    affected = [...affected, ...layout.floors.flatMap((f) => f.rooms.filter(r => {
+      const previous = was.get(`${f.level}:${r.id}`)
+      return !previous || !sameRect(previous, r.rect)
+    }).map((r) => r.id))]
   }
   const checked = commitLayout(plan, layout, start, affected)
   if (!checked.ok) return { ok: false, reason: checked.reason }
   const target = opts.clear ? null : layout
-  const assembled = assemble(cur.brief, cur.pinned, cur.referencePreferences, cur.recentVillaFingerprints, cur.diversityLimits, cur.existing, target)
+  const assembled = assemble(cur.brief, cur.pinned, cur.referencePreferences, cur.recentVillaFingerprints, cur.diversityLimits, cur.existing, target, opts.clear ? plan : checked.design)
   if (assembled.result.shapeStatus === 'rejected' || assembled.result.shapeStatus === 'invalid-plan' || !assembled.result.report.hardChecksPass)
     return { ok: false, reason: 'The plan is valid, but the 3D villa could not be rebuilt for that arrangement. Try a smaller change.' }
-  // a dry run only answers whether the edit would hold
-  if (opts.dry) return { ok: true, message, notes: checked.notes, layout: target, before: cur.layout }
-  const oldKey = cur.result ? geometryCostKey(cur.result.design) : null
-  set((s) => {
-    s.layout = target
-    s.result = assembled.result
-    s.recentVillaFingerprints = assembled.history
-    s.shapeDebug = assembled.debug
-    s.generationNotice = assembled.notice
-  })
-  // the finishes chosen for the old plan carry over to the edited one
-  if (oldKey) {
-    const key = geometryCostKey(assembled.result.design)
-    const entries = useFinishes.getState().entries
-    if (key !== oldKey && entries[oldKey] && !entries[key]) useFinishes.getState().setSelection(key, entries[oldKey])
+  const outcome = { ok: true as const, message, notes: checked.notes, layout: target, before: cur.layout }
+  let applied = false
+  const apply = (): PlanOpOutcome => {
+    const live = get()
+    if (applied || live.result !== cur.result || live.layout !== cur.layout || live.brief !== cur.brief ||
+      live.pinned !== cur.pinned || live.existing !== cur.existing || live.referencePreferences !== cur.referencePreferences ||
+      live.recentVillaFingerprints !== cur.recentVillaFingerprints || live.diversityLimits !== cur.diversityLimits) {
+      return { ok: false, reason: 'The project changed. Preview the edit again.' }
+    }
+    applied = true
+    const oldKey = cur.result ? geometryCostKey(cur.result.design) : null
+    set(s => {
+      s.layout = target
+      s.result = assembled.result
+      s.recentVillaFingerprints = assembled.history
+      s.shapeDebug = assembled.debug
+      s.generationNotice = assembled.notice
+    })
+    if (oldKey) {
+      const key = geometryCostKey(assembled.result.design)
+      const entries = useFinishes.getState().entries
+      if (key !== oldKey && entries[oldKey] && !entries[key]) useFinishes.getState().setSelection(key, entries[oldKey])
+    }
+    return outcome
   }
-  return { ok: true, message, notes: checked.notes, layout: target, before: cur.layout }
+  return opts.dry ? { ...outcome, preview: assembled.result, apply } : apply()
 }
 
 function newProjectBrief(): Brief {

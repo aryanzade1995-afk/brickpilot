@@ -14,10 +14,13 @@ globalThis.localStorage = { getItem: (key) => storage.get(key) ?? null, setItem:
 globalThis.window = { localStorage: globalThis.localStorage }
 mock.method(console, 'debug', () => {})
 const { useStudio } = await import('../src/state/studio.ts')
-const { useProjects, parseCore, STAGES } = await import('../src/state/projects.ts')
+const { useProjects, parseCore, startAutosave, STAGES } = await import('../src/state/projects.ts')
+
+const { useCostResearch } = await import('../src/state/costResearch.ts')
 
 const fresh = () => {
   storage.clear()
+  useCostResearch.getState().reset()
   const b = defaultBrief(); b.site.plotWidth = 18; b.site.plotDepth = 24; b.levels.storeys = 1; b.project.name = 'Test villa'
   useStudio.setState({ brief: b, directions: null, pinned: null, result: null, layout: null, existing: null, referencePreferences: null,
     recentExteriorSeeds: [], recentVillaFingerprints: [], diversityLimits: { ...DEFAULT_DIVERSITY_LIMITS }, shapeDebug: [], generationNotice: null })
@@ -80,6 +83,29 @@ test('auto-save keeps the open project current, creating a draft the first time'
   assert.equal(P().items[0].versions.length, n)
 })
 
+test('autosave updates existing rates and saves pending edits to the project being left', (t) => {
+  fresh()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const id = P().save().id
+  const stop = startAutosave()
+  try {
+    const costs = useCostResearch.getState()
+    costs.setManualOverride('cement', { installed: 10 })
+    t.mock.timers.tick(1500)
+    assert.equal(P().items[0].core.costResearch.manualOverrides.cement.installed, 10)
+    costs.setManualOverride('cement', { installed: 12 })
+    t.mock.timers.tick(1500)
+    assert.equal(P().items[0].core.costResearch.manualOverrides.cement.installed, 12)
+    costs.setManualOverride('cement', { installed: 15 })
+    P().startNew()
+    t.mock.timers.tick(1500)
+    assert.equal(P().items.length, 1)
+    assert.equal(P().items[0].id, id)
+    assert.equal(P().currentId, null)
+    assert.equal(P().items[0].core.costResearch.manualOverrides.cement.installed, 15)
+  } finally { stop() }
+})
+
 test('open, rename, duplicate and delete', () => {
   fresh()
   P().save({ name: 'One' })
@@ -126,9 +152,11 @@ test('version history restores an earlier plan, and the restore itself can be un
   assert.ok(P().restore(id, first.id))
   assert.deepEqual(ground(), original)
   assert.equal(useStudio.getState().layout, null)
-  assert.equal(P().items[0].versions[0].label, 'Before restore')
-  // restore the "before restore" state: the edit comes back exactly
-  assert.ok(P().restore(id, P().items[0].versions[0].id))
+  assert.equal(P().items[0].versions[0].label, 'Restored version')
+  assert.equal(P().items[0].versions[0].review?.estimatedCost, first.review?.estimatedCost)
+  const previous = P().items[0].versions[1]
+  assert.equal(previous.label, 'Before restore')
+  assert.ok(P().restore(id, previous.id))
   assert.deepEqual(ground(), edited)
 })
 

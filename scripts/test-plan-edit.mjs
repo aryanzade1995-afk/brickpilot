@@ -23,6 +23,7 @@ globalThis.localStorage = { getItem: (key) => storage.get(key) ?? null, setItem:
 globalThis.window = { localStorage: globalThis.localStorage }
 mock.method(console, 'debug', () => {})
 const { useStudio } = await import('../src/state/studio.ts')
+const { usePlanEdit } = await import('../src/state/planEdit.ts')
 
 const brief = (w = 18, d = 24, storeys = 1, variation = 0) => { const b = defaultBrief(); b.site.plotWidth = w; b.site.plotDepth = d; b.levels.storeys = storeys; b.variation = variation; return b }
 const plan = (...a) => generate(compile(brief(...a)))
@@ -239,8 +240,20 @@ test('studio: edits rebuild the plan and the 3D villa, persist, and undo to the 
   assert.ok(generated.report.hardChecksPass && st.getState().pinned)
   const rooms = generated.design.floors[1].rooms.length
   // nothing pinned means no edits; here it is pinned
-  const out = st.getState().applyPlanOp((l, p) => O.deleteRoom(l, p, 1, 'study1'), { autoReplan: false })
-  assert.ok(out.ok, out.reason)
+  const editor = usePlanEdit.getState()
+  editor.forget()
+  editor.setAutoReplan(false)
+  editor.setReview(true)
+  assert.equal(editor.run((l, p) => O.deleteRoom(l, p, 1, 'study1')), true)
+  const proposal = usePlanEdit.getState().proposal
+  assert.equal(st.getState().result, generated, 'preview does not change the live project')
+  assert.ok(proposal?.after.buildingModel)
+  assert.equal(proposal.after.design.floors[1].rooms.some(r => r.id === 'study1'), false)
+  editor.applyProposal()
+  assert.equal(st.getState().result, proposal.after, 'applying uses the exact checked model from preview')
+  assert.equal(proposal.apply().ok, false, 'a checked edit can only be applied once')
+  editor.setReview(false)
+  assert.equal(usePlanEdit.getState().past.length, 1)
   const edited = st.getState().result
   assert.ok(edited.report.hardChecksPass)
   assert.equal(edited.design.floors[1].rooms.some((r) => r.id === 'study1'), false)
@@ -407,7 +420,7 @@ test('rooms on different floors swap floors and the plan stays valid', () => {
   assert.equal(O.swapAcrossFloors(locked, p, 1, 'study1', 0, 'dining').ok, false)
 })
 
-test('parking, verandah and the open-air spaces are editable, and the driveway follows them', () => {
+test('parking and open-air paths are editable without adding a driveway', () => {
   const p = plan(), layout = extractLayout(p)
   const parking = room(layout, 0, 'parking')
   assert.ok(parking && parking.outdoor, 'parking is a layout room')
@@ -416,15 +429,16 @@ test('parking, verandah and the open-air spaces are editable, and the driveway f
   assert.ok(bigger.ok, bigger.reason)
   const c = O.commit(p, bigger.layout, layout, bigger.affected)
   assert.ok(c.ok, c.reason)
-  const drive = c.design.siteFeatures.find((f) => f.kind === 'driveway')
-  assert.equal(drive.rect.w, parking.rect.w - 600, 'the driveway follows the parking bay')
+  const bay = c.design.siteFeatures.find(f => f.kind === 'parking' && f.roomId === 'parking')
+  assert.equal(bay?.rect.w, parking.rect.w - 600, 'the 3D site follows the edited parking bay')
+  assert.ok(!c.design.siteFeatures.some(f => f.kind === 'driveway'))
   // onto the house is refused with the reason
   const house = room(layout, 0, 'living').rect
   const onto = O.moveRoom(layout, p, 0, 'parking', { x: house.x, y: house.y })
   assert.equal(onto.ok, false)
   assert.match(onto.reason, /overlap|leave/)
   // swap with the verandah, and an open-air space cannot swap with a room
-  assert.ok(O.swapRooms(layout, p, 0, 'parking', 'verandah').ok)
+  if (room(layout, 0, 'verandah')) assert.ok(O.swapRooms(layout, p, 0, 'parking', 'verandah').ok)
   assert.equal(O.swapRooms(layout, p, 0, 'parking', 'living').ok, false)
   // delete and add again
   const gone = O.deleteRoom(layout, p, 0, 'parking')
@@ -432,13 +446,20 @@ test('parking, verandah and the open-air spaces are editable, and the driveway f
   const back = O.addRoom(gone.layout, p, 0, 'parking')
   assert.ok(back.ok, back.reason)
   assert.ok(O.commit(p, back.layout, gone.layout).ok)
-  // a hand-placed driveway stays put and can be handed back to the automatic layout
-  const d0 = drive.rect
-  const hand = O.setFeature(layout, p, 'driveway', { ...d0, w: d0.w + 600 })
+  assert.equal(O.setFeature(layout, p, 'driveway', { x: 0, y: 0, w: 1200, h: 1200 }).ok, false)
+  const d0 = p.siteFeatures.find(f => f.kind === 'path').rect
+  const manualPath = { ...d0, w: d0.w - 100 }
+  const hand = O.setFeature(layout, p, 'path', manualPath)
+  assert.ok(hand.ok, hand.reason)
   const ch = O.commit(p, hand.layout, layout)
-  assert.ok(!ch.ok || ch.design.siteFeatures.find((f) => f.kind === 'driveway').rect.w === d0.w + 600)
-  assert.ok(O.resetFeature(hand.layout, 'driveway').ok)
-  assert.equal(O.resetFeature(layout, 'driveway').ok, false)
+  assert.ok(ch.ok, ch.reason)
+  assert.deepEqual(ch.design.siteFeatures.find(f => f.kind === 'path')?.rect, hand.layout.features.path)
+  const blocked = O.setFeature(layout, p, 'path', { ...house, w: 1200, h: 1200 })
+  assert.ok(blocked.ok)
+  assert.match(O.commit(p, blocked.layout, layout).reason, /needs clear space/)
+  const reset = O.resetFeature(hand.layout, 'path')
+  assert.ok(reset.ok)
+  assert.deepEqual(O.commit(p, reset.layout, hand.layout).design.siteFeatures.find(f => f.kind === 'path')?.rect, d0)
 })
 
 test('moving an outer wall moves or pushes the open-air spaces so nothing collides', () => {

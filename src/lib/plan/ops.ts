@@ -852,6 +852,11 @@ export function commit(plan: Design, layout: LayoutDoc, before?: LayoutDoc, affe
   try { design = applyLayout(plan, layout) } catch (error) {
     return { ok: false, reason: `The plan could not be rebuilt (${error instanceof Error ? error.message : 'unknown error'}).`, errors: [] }
   }
+  const path = layout.features?.path
+  if (before && path && (!before.features?.path || !sameRect(path, before.features.path)) &&
+    !design.siteFeatures?.some(feature => feature.kind === 'path' && sameRect(feature.rect, path))) {
+    return { ok: false, reason: 'The path needs clear space inside the plot.', errors: [] }
+  }
   const report = validate(design)
   const errors = report.findings.filter((f) => f.severity === 'error').map((f): Notice => ({ severity: 'error', message: f.message, roomId: f.roomId }))
   if (errors.length) return { ok: false, reason: errors.slice(0, 3).map((e) => e.message).join(' '), errors }
@@ -975,7 +980,7 @@ function moveWall(layout: LayoutDoc, plan: Design, side: keyof Outline, d: numbe
 
 /* ----------------------- site features: driveway, yards, pool, sit-out ----------------------- */
 
-export const EDITABLE_FEATURES: SiteFeature['kind'][] = ['driveway', 'utilityYard', 'pool', 'sitOut', 'path']
+export const EDITABLE_FEATURES: SiteFeature['kind'][] = ['utilityYard', 'pool', 'sitOut', 'path']
 
 /** put a site feature where the person wants it; it keeps that place while it stays clear of the house and the other features */
 export function setFeature(layout: LayoutDoc, plan: Design, kind: SiteFeature['kind'], rect: Rect): OpResult {
