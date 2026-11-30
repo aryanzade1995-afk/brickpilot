@@ -8,7 +8,7 @@ import type { Column, ExistingStructure, FloorRequirements, LocalRoom, PlanStruc
 import { TERRACE_LIMITS } from '../terrace.ts'
 import { makeRng } from '../massing/rng.ts'
 import {
-  BALCONY_DEPTH, VERANDAH_DEPTH, PARKING_DEPTH, PARKING_WIDTH, PARKING_HOUSE_GAP,
+  BALCONY_DEPTH, VERANDAH_DEPTH, PARKING_DEPTH, PARKING_WIDTH, PARKING_HOUSE_GAP, PARKING_RECESS_GAP,
   normalizeBrief, programRequirements, siteModel, stairGeometry, snap, snapUp, GOING,
 } from './program.ts'
 import { placeFloors, plateCandidates, type LayoutInput, type PlateCandidate } from './layout.ts'
@@ -75,9 +75,17 @@ export function planVilla(model: CanonicalModel, request: PlanRequest): PlanResu
   //  3. side yard  (car porch beside the house), three bands  (shallow plots)
   //  4. side yard, one band
   const hallMm = snapUp(Math.max(1800, nb.mainDoorMm + 600))
-  const strategies = ([['front', false], ['front', true], ['side', false], ['side', true]] as const).map(([yard, single]) => {
+  const yards: ['front' | 'side' | 'corner', boolean][] = [['front', false], ['front', true], ['side', false], ['side', true]]
+  if (request.family === 'l-shape' && model.brief.site.openSpace?.mode === 'maxBuild' &&
+    model.floors[0].spaces.some(space => space.id === 'parking')) {
+    const front = siteModel(model)
+    const side = siteModel(model, 'side')
+    const standardCoverage = Math.max(rectArea(front.houseZone), rectArea(side.houseZone)) + PARKING_WIDTH * PARKING_DEPTH
+    if (standardCoverage < rectArea(front.envelope) * .85) yards.unshift(['corner', false])
+  }
+  const strategies = yards.map(([yard, single]) => {
     const site = siteModel(model, yard)
-    const floors = programRequirements(nb, stair.slotWidth, single)
+    const floors = programRequirements(nb, stair.slotWidth, single, !!site.parkingRecess)
     reorder(floors, request.order)
     const courtReq = courtOf(floors)
     const input: LayoutInput = {
@@ -123,7 +131,8 @@ export function planVilla(model: CanonicalModel, request: PlanRequest): PlanResu
       ? (c.atTarget ? 0 : 500) + c.score + learnedScore(c) * .1 : learnedScore(c) : Infinity
     return rank(ac)-rank(bc)
   })
-  const chosen = strategies.find((x) => real(x).some((c) => c.atMin)) ??
+  const chosen = strategies.find(x => x.site.parkingRecess && real(x).some(c => c.atMin)) ??
+    strategies.find((x) => real(x).some((c) => c.atMin)) ??
     strategies.find((x) => real(x).length) ?? strategies.find((x) => x.all.length)
   if (!chosen) return null
   const { site, courtReq, input } = chosen
@@ -383,14 +392,15 @@ export function frontYard(
   // the house itself is taken ground; outdoor spaces go around it
   const enclosed = rooms.filter((r) => !r.outdoor).map((r) => r.rect)
   const taken: Rect[] = [...enclosed, ...rooms.filter(r => r.outdoor).map(r => r.rect)]
+  const parkingGap = site.parkingRecess ? PARKING_RECESS_GAP : PARKING_HOUSE_GAP
   const free = (r: Rect, detached: boolean) => r.x >= env.x && rectRight(r) <= rectRight(env) && r.y >= env.y && rectBottom(r) <= rectBottom(env) &&
     !taken.some((t) => r.x < rectRight(t) && rectRight(r) > t.x && r.y < rectBottom(t) && rectBottom(r) > t.y) &&
-    (!detached || enclosed.every(t => r.x >= rectRight(t) + PARKING_HOUSE_GAP || rectRight(r) <= t.x - PARKING_HOUSE_GAP ||
-      r.y >= rectBottom(t) + PARKING_HOUSE_GAP || rectBottom(r) <= t.y - PARKING_HOUSE_GAP))
+    (!detached || enclosed.every(t => r.x >= rectRight(t) + parkingGap || rectRight(r) <= t.x - parkingGap ||
+      r.y >= rectBottom(t) + parkingGap || rectBottom(r) <= t.y - parkingGap))
   /** the front strip first (tight against the house), then rows flush with
    *  the front setback line working back — beside the house on a shallow plot */
   const tryAt = (w: number, h: number, prefer: number, detached: boolean): Rect | null => {
-    const rows = [y0 + (detached ? PARKING_HOUSE_GAP : 0)]
+    const rows = [y0 + (detached ? parkingGap : 0)]
     for (let y = rectBottom(env) - h; y >= env.y; y -= 300) rows.push(y)
     for (const [i, y] of rows.entries()) {
       const step = i === 0 ? 100 : 300
@@ -423,6 +433,11 @@ export function frontYard(
       // the car hugs the envelope edge away from the entrance, leaving the
       // frontage in front of the foyer for the verandah
       const carAt = cx < env.x + env.w / 2 ? rectRight(env) - w / 2 : env.x + w / 2
+      if (site.parkingRecess && s.kind === 'parking') {
+        const y = rectBottom(env) - h
+        const corners = [env.x, rectRight(env) - w].map(x => ({ x, y, w, h }))
+        rect = corners.find(candidate => free(candidate, true)) ?? null
+      }
       rect = rect ?? tryAt(w, h, s.kind === 'parking' ? carAt : cx, s.kind === 'parking')
     }
     const w = widths[0]
@@ -477,6 +492,7 @@ export function placeBalcony(rooms: PlacedRoom[], house: Rect, site: SiteModel, 
       }
     }
   }
+  const depths = site.parkingRecess ? [BALCONY_DEPTH, PARKING_RECESS_GAP] : [BALCONY_DEPTH]
   for (const h of enclosed) {
     const kind = kindOf(h.id)
     const hostRank = ['lounge', 'bed', 'study'].includes(kind) ? 0 : kind === 'lobby' ? 1 : -1
@@ -487,11 +503,12 @@ export function placeBalcony(rooms: PlacedRoom[], house: Rect, site: SiteModel, 
       const w = snap(Math.min(4200, len - (len >= 2600 ? 600 : 400)))
       if (w < 1800) continue
       const c = side === 'N' || side === 'S' ? snap(r.x + (r.w - w) / 2) : snap(r.y + (r.h - w) / 2)
-      const rect: Rect = side === 'S' ? { x: c, y: rectBottom(r), w, h: BALCONY_DEPTH }
-        : side === 'N' ? { x: c, y: r.y - BALCONY_DEPTH, w, h: BALCONY_DEPTH }
-        : side === 'E' ? { x: rectRight(r), y: c, w: BALCONY_DEPTH, h: w }
-        : { x: r.x - BALCONY_DEPTH, y: c, w: BALCONY_DEPTH, h: w }
-      if (!clear(rect) || !inEnv(rect)) continue
+      const forDepth = (d: number): Rect => side === 'S' ? { x: c, y: rectBottom(r), w, h: d }
+        : side === 'N' ? { x: c, y: r.y - d, w, h: d }
+        : side === 'E' ? { x: rectRight(r), y: c, w: d, h: w }
+        : { x: r.x - d, y: c, w: d, h: w }
+      const rect = depths.map(forDepth).find(candidate => clear(candidate) && inEnv(candidate) && (!site.parkingRecess || rectArea(candidate) >= 3e6))
+      if (!rect) continue
       const supported = covered(rect, lowerPlate)
       const road = side === 'S' && Math.abs(rectBottom(r) - rectBottom(house)) < 2
       const facesParking=road&&parking.some(p=>rect.x<rectRight(p)&&rectRight(rect)>p.x)

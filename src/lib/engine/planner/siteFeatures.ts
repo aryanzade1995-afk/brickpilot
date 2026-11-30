@@ -79,7 +79,12 @@ export function placeSiteFeatures(model: CanonicalModel, ground: FloorPlan, fixe
   // Keep the parking bay, without creating a separate driveway paving feature.
   // Preserve the actual main door and its clear approach, even without a porch.
   const door = ground.openings.find(o => o.kind === 'entry')
-  if (door && door.orient === 'h') {
+  const fixedPath = fixed.path
+  if (fixedPath && fixedPath.x >= 0 && fixedPath.y >= 0 && fixedPath.x + fixedPath.w <= plot.w &&
+    fixedPath.y + fixedPath.h <= plot.h && !taken.some(r => overlapsSite(r, fixedPath))) {
+    add('path', fixedPath)
+    taken.push(fixedPath)
+  } else if (door && door.orient === 'h') {
     const path = { x: Math.max(0, door.at.x - SITE_LIMITS.pathWidthMm / 2), y: door.at.y,
       w: SITE_LIMITS.pathWidthMm, h: plot.h - door.at.y }
     for (const r of freeSiteRects(path, taken)) if (r.w >= 900 && r.h > 0) { add('path', r); taken.push(r) }

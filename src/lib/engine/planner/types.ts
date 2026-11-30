@@ -47,6 +47,8 @@ export type SiteModel = {
   growPlate?: boolean
   maxEnclosedMm2?: number
   frontStripMm: number
+  /** An L-shaped ground floor reserves a road-facing corner for detached parking. */
+  parkingRecess?: boolean
   /** where the enclosed plate may go: envelope less the front strip */
   houseZone: Rect
 }

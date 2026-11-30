@@ -24,6 +24,9 @@ export const VERANDAH_DEPTH = 2600
 export const YARD_GAP = 300
 /** Design separation from enclosed rooms, including room-edge wall projections. Not a code setback. */
 export const PARKING_HOUSE_GAP = 1800
+// Compact Max Build carport with room for a pedestrian approach between the carport and house.
+export const PARKING_RECESS_GAP = 1200
+export const PARKING_RECESS_LENGTH = PARKING_DEPTH + PARKING_RECESS_GAP
 export const RISER_MAX = 175
 export const GOING = 250
 
@@ -80,7 +83,7 @@ export function stairGeometry(nb: NormalizedBrief) {
  * `side`: on a shallow plot the house takes the full depth and the car porch
  * moves beside it, flush with the front setback line.
  */
-export function siteModel(model: CanonicalModel, yard: 'front' | 'side' = 'front'): SiteModel {
+export function siteModel(model: CanonicalModel, yard: 'front' | 'side' | 'corner' = 'front'): SiteModel {
   const plot: Rect = { x: 0, y: 0, w: model.plot.width, h: model.plot.depth }
   const envelope: Rect = {
     x: model.setbacksMm.W,
@@ -96,6 +99,7 @@ export function siteModel(model: CanonicalModel, yard: 'front' | 'side' = 'front
   const sizing = { fillPlot: !!model.brief.site.openSpace && model.brief.site.openSpace.mode !== 'auto',
     growPlate: model.brief.project.buildingType === 'large-villa',
     maxEnclosedMm2: plot.w * plot.h * PLANNING_LIMITS.maxCoverage - covered * 0.5 }
+  if (yard === 'corner') return { plot, envelope, ...sizing, frontStripMm: 0, houseZone: { ...envelope }, parkingRecess: true }
   if (yard === 'side') {
     const carW = ground.has('parking') ? PARKING_WIDTH + PARKING_HOUSE_GAP : 0
     return { plot, envelope, ...sizing, frontStripMm: 0, houseZone: { ...envelope, w: Math.max(0, envelope.w - carW) } }
@@ -207,7 +211,7 @@ function spineReq(level: number, lobby: SpaceReq | undefined, foyer?: RoomReq): 
  * the stair core, the kitchen suite (dining → kitchen → utility share walls),
  * each bedroom with its ensuite — each with a band preference.
  */
-export function programRequirements(nb: NormalizedBrief, stairSlot: number, singleLoaded = false): FloorRequirements[] {
+export function programRequirements(nb: NormalizedBrief, stairSlot: number, singleLoaded = false, parkingRecess = false): FloorRequirements[] {
   const ownerOf = new Map<string, string>()
   for (const rel of nb.relationships) {
     if (rel.kind !== 'adjacent') continue
@@ -251,7 +255,7 @@ export function programRequirements(nb: NormalizedBrief, stairSlot: number, sing
       nb.relationships.some((r) => r.kind === 'adjacent' && r.a === 'foyer' && r.b === 'study1')
     if (clientStudy) unit('study1', [byId.get('study1')], 'B', false, true)
     unit('living', [byId.get('livingDining') ?? byId.get('living')], 'B', false)
-    unit('lounge', [byId.get('familyLounge')], 'B', false)
+    unit('lounge', [byId.get('familyLounge')], parkingRecess ? 'A' : 'B', parkingRecess)
     // kitchen suite: dining meets the spine first, utility at the far end
     unit('kitchen', [byId.get('dining'), byId.get('kitchen'), byId.get('utility')], 'A', false)
     unit('pooja', [byId.get('pooja')], 'A', true)
@@ -272,9 +276,9 @@ export function programRequirements(nb: NormalizedBrief, stairSlot: number, sing
       units.splice(units.indexOf(staff), 1)
       units.splice(units.findIndex((u) => u.key === 'kitchen') + 1, 0, staff)
     }
-    // Child/teen rooms share a bedroom wing with the master, not a remote floor.
+    // The compact parking recess may place bedroom suites on opposite sides of the same hall.
     const family = units.filter((u) => u.rooms.some((r) => r.space.role === 'master' || r.space.role === 'child'))
-    if (family.length === 2) {
+    if (family.length === 2 && !parkingRecess) {
       const first = Math.min(...family.map((u) => units.indexOf(u)))
       const cluster: Unit = { key: 'familyBedrooms', rooms: family.flatMap((u) => u.rooms), band: 'A', movable: true, anchor: false }
       family.forEach((u) => units.splice(units.indexOf(u), 1))

@@ -2,7 +2,7 @@ import { roofServiceLayout, terraceFreeRatio, TERRACE_LIMITS } from '../terrace.
 import { rectUnionBBox } from '../../geometry.ts'
 import type { FloorPlan } from '../types.ts'
 import type { Band, FloorPlate, FloorRequirements, LocalRoom, Orientation, PlateFamily, RoomReq, SiteModel, Unit } from './types.ts'
-import { MAX_SPAN, MIN_BAND, MIN_SPAN, clamp, roomWidths, snap, snapUp, unitLength } from './program.ts'
+import { MAX_BEAM_SPAN, MAX_SPAN, MIN_BAND, MIN_SPAN, PARKING_RECESS_LENGTH, PARKING_RECESS_GAP, PARKING_WIDTH, clamp, roomWidths, snap, snapUp, unitLength } from './program.ts'
 import type { UpperProfile } from '../siteForm.ts'
 
 /* ------------------------------------------------------------------ *
@@ -109,25 +109,29 @@ function search(input: LayoutInput, relaxed: boolean): PlateCandidate[] {
   const dMax = site.fillPlot ? 5400 : large ? 5400 : 4800
   const bDepths = single ? [0] : Array.from({ length: Math.floor((dMax - MIN_BAND) / 300) + 1 }, (_, i) => MIN_BAND + i * 300)
   const out: PlateCandidate[] = []
+  const recess = site.parkingRecess ? PARKING_RECESS_LENGTH : 0
   for (const orientation of ['x', 'y'] as Orientation[]) {
+    if (recess && orientation !== 'y') continue
     const lMax = Math.min(orientation === 'x' ? site.houseZone.w : site.houseZone.h, large ? 32000 : 24000)
     const vMax = orientation === 'x' ? site.houseZone.h : site.houseZone.w
     const aLo = Math.max(MIN_BAND, input.hasStair ? input.stairDepth : 0, input.courtyardPool?3900:0)
-    for (let dA = aLo; dA <= Math.max(aLo, dMax); dA += 300) {
+    const maxA = recess ? MAX_BEAM_SPAN : dMax
+    for (let dA = aLo; dA <= Math.max(aLo, maxA); dA += 300) {
       for (const dB of bDepths) {
+        if (recess && (dB < PARKING_WIDTH + PARKING_RECESS_GAP || lMax <= recess)) continue
         const v = dA + spine + dB
-        if (v > vMax && !(relaxed && dA === aLo && dB === bDepths[0])) continue
+        if (v > vMax && !(relaxed && !recess && dA === aLo && dB === bDepths[0])) continue
         const gapA = family === 'courtyard' ? Math.max(courtFor(input.courtSqm, dA),input.courtyardPool?4800:0) : 0
         const need = (which: 'min' | 'target') => Math.max(...input.floors.map((f) => {
-          const s = balance(f.units, dA, dB, -gapA, 0, which)
+          const s = balance(f.units, dA, dB, recess ? lMax : -gapA, recess ? lMax - recess : 0, which)
           const a = sum(s.A.map((u) => unitLength(u, dA, which))) + gapA
           const b = sum(s.B.map((u) => unitLength(u, dB, which)))
-          return Math.max(a, family === 'l-shape' ? b + notchFor(b) : b)
+          return Math.max(a, b + (recess || (family === 'l-shape' ? notchFor(b) : 0)))
         }))
         const lt = snapUp(need('target'))
         const lm = snapUp(need('min'))
         if (lm > lMax * 1.25 && !relaxed) continue
-        const coverageLength = site.maxEnclosedMm2 ? Math.floor(site.maxEnclosedMm2 / v / 100) * 100 : lMax
+        const coverageLength = site.maxEnclosedMm2 ? Math.floor((site.maxEnclosedMm2 + recess * dB) / v / 100) * 100 : lMax
         const fill = site.fillPlot || site.growPlate
         const normal = clamp(lt, Math.min(lm, lMax), lMax)
         // a large villa grows from its normal length up to the coverage limit
@@ -138,7 +142,7 @@ function search(input: LayoutInput, relaxed: boolean): PlateCandidate[] {
         if (length < lm && !relaxed) continue
         const aspect = Math.max(length, v) / Math.min(length, v)
         // compact plates first; strongly elongated ones and squeezed rooms pay
-        const score = (fill ? -(length * v) / 1e6 : (length * v) / 1e6) * (1 + 0.12 * Math.max(0, aspect - 2)) +
+        const score = (fill ? -(length * v - recess * dB) / 1e6 : (length * v) / 1e6) * (1 + 0.12 * Math.max(0, aspect - 2)) +
           (lt <= lMax ? 0 : 400) + (lm <= lMax ? 0 : 4000)
         out.push({ orientation, depthA: dA, depthB: dB, spine, length, atTarget: lt <= lMax, atMin: lm <= lMax, relaxed: relaxed || v > vMax, score })
       }
@@ -338,7 +342,9 @@ export function placeFloors(input: LayoutInput, cand: PlateCandidate): LayoutRes
   const split0 = balance(ground.units, dA, dB, L - gapA0, L)
   const bNeed = sum(split0.B.map((u) => unitLength(u, dB, 'target')))
   let notch: [number, number] | null = null
-  if (family === 'l-shape' || (family === 'stepped' && !input.singleLoaded)) {
+  if (input.site.parkingRecess) {
+    notch = [0, PARKING_RECESS_LENGTH]
+  } else if (family === 'l-shape' || (family === 'stepped' && !input.singleLoaded)) {
     const n = family === 'stepped' ? Math.min(1800, snap(L * 0.2)) : Math.min(notchFor(bNeed), snap(L * 0.4))
     notch = [L - n, L]
   }
@@ -367,7 +373,11 @@ export function placeFloors(input: LayoutInput, cand: PlateCandidate): LayoutRes
   const floorRooms = (f: FloorRequirements, len: number, aS: [number, number][], bS: [number, number][], axes: number[] = []) => {
     const capA = sum(aS.map(([a, b]) => b - a))
     const capB = sum(bS.map(([a, b]) => b - a))
-    const s = balance(f.units, dA, dB, capA, capB)
+    let s = balance(f.units, dA, dB, capA, capB)
+    if (input.site.parkingRecess && (sum(s.A.map(u => unitLength(u, dA, 'min'))) > capA ||
+      sum(s.B.map(u => unitLength(u, dB, 'min'))) > capB)) {
+      s = balance(f.units, dA, dB, capA, capB, 'min')
+    }
     const pa = placeUnits(s.A, aS, dA, 'A', axes)
     const pb = placeUnits(s.B, bS, dB, 'B', axes)
     // the spine runs only as far as the rooms it serves (every used segment
