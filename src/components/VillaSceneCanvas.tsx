@@ -9,7 +9,7 @@ import { prepareVillaScene } from '@/lib/three/prepareVillaScene.ts';
 import { FitAcceptedVilla } from '@/lib/three/SolarCamera.tsx';
 import { StudioReflections } from './StudioReflections.tsx';
 import { MASSING_ORBIT_MOTION, SmoothMassingZoom } from '@/lib/three/SmoothMassingZoom.tsx';
-import {MassingPerformance} from './MassingPerformance.tsx';
+import { MassingPerformance, type MassingMetrics } from './MassingPerformance.tsx';
 import type { ReferenceGeometry } from '@/lib/reference/reconstruct.ts';
 const CAMERA = { position: [20, 14, -25] as [
         number,
@@ -76,13 +76,15 @@ function StudioBackground(){
     useEffect(()=>()=>texture.dispose(),[texture])
     return <primitive object={texture} attach="background"/>
 }
-export function VillaSceneCanvas({ children, onCreated, realistic=false,golden=false, background='studio',raytrace,dynamicShadows=false,massingSpan }: {
+export function VillaSceneCanvas({ children, onCreated, realistic=false,golden=false, background='studio',raytrace,dynamicShadows=false,massingSpan,sceneRevision,onMetrics }: {
     children: ReactNode;
     onCreated?: (state: RootState) => void;
     realistic?: boolean;
     golden?: boolean;
     dynamicShadows?:boolean;
     massingSpan?: number;
+    sceneRevision?: string;
+    onMetrics?: (value: MassingMetrics) => void;
     background?: 'studio' | 'white';
     raytrace?:{revision:string;quality:RaytraceQuality;onStatus:(status:RaytraceStatus)=>void};
 }) {
@@ -93,7 +95,7 @@ export function VillaSceneCanvas({ children, onCreated, realistic=false,golden=f
  <Suspense fallback={null}>{!realistic&&<StudioReflections />}{children}</Suspense><OrbitControls makeDefault minPolarAngle={0} maxPolarAngle={Math.PI / 2}
    {...(massingSpan ? { ...MASSING_ORBIT_MOTION, minDistance: Math.max(1, massingSpan * 0.12), maxDistance: Math.max(75, massingSpan * 4) } : {})}/>
  {massingSpan && <SmoothMassingZoom/>}
- {realistic&&<MassingPerformance traffic={dynamicShadows} revision={raytrace?.revision} golden={golden}/>}
+ {realistic&&<MassingPerformance traffic={dynamicShadows} revision={sceneRevision ?? raytrace?.revision} golden={golden} onMetrics={onMetrics}/>}
  {realistic&&raytrace&&<Suspense fallback={null}><MassingRaytracer revision={raytrace.revision} quality={raytrace.quality} golden={golden} onStatus={raytrace.onStatus}/></Suspense>}
  </Canvas></ModelBoundary>;
 }

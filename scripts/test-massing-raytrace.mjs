@@ -44,3 +44,16 @@ test('large terrain remains a shadow receiver without mutating its source materi
  assert.equal(copy.normalMap,null);assert.equal(material.normalMap,normal)
  assert.equal(copy.color.getHex(),material.color.getHex());snapshot.dispose()
 })
+
+test('ray tracing retains full detail even when the live view is using simplified planting',()=>{
+ const source=new Scene(),detail=new Group(),live=new Group(),material=new MeshStandardMaterial()
+ const original=new BoxGeometry(2,4,3),proxy=new BoxGeometry(1,2,1)
+ detail.userData.raytracePlanting=true;detail.visible=false
+ live.userData.motionPlanting=true
+ detail.add(new Mesh(original,material));live.add(new Mesh(proxy,material));source.add(detail,live)
+ const snapshot=raytraceScene(source)
+ const meshes=snapshot.scene.children.filter(child=>child instanceof Mesh)
+ assert.deepEqual(meshes.map(mesh=>mesh.geometry),[original])
+ assert.equal(detail.visible,false)
+ snapshot.dispose()
+})

@@ -25,8 +25,7 @@ export default function MassingRaytracer({revision,golden,quality,onStatus}:{rev
   const {gl,scene,camera,controls,invalidate,size}=useThree(),loading=useProgress(s=>s.active)
   const current=useRef<WebGLPathTracer|null>(null),visible=useRef(true),moving=useRef(0),matrix=useRef(new Matrix4()),projection=useRef(new Matrix4()),lastReport=useRef(0)
   const dirtyCamera=useRef(false),dragging=useRef(false),settings=useRef(quality),lastPresent=useRef(-Infinity),started=useRef(0)
-  const completionReported=useRef(false)
-  const motion=useRef({last:0,frames:0,ms:0,fps:undefined as number|undefined})
+  const completionReported=useRef(false), reportedMotion=useRef(false)
   const target=RAYTRACE_SAMPLES[quality],report=useRef(onStatus),gpu=useRef('Browser GPU'),failed=useRef(false)
   useEffect(()=>{report.current=onStatus},[onStatus])
   // Detail changes reuse the BVH, textures and compiled shader. Resizing the
@@ -70,8 +69,14 @@ export default function MassingRaytracer({revision,golden,quality,onStatus}:{rev
     }
     // Yield the button's loading state before preparing the scene; BVH work runs
     // in a bundled worker, not on the React/UI thread.
-    const frame=requestAnimationFrame(()=>void prepare())
-    return()=>{cancelled=true;cancelAnimationFrame(frame);current.current=null;worker?.dispose();if(tracer)releaseTracer(tracer,shared);quad?.dispose();denoise?.dispose();sky?.dispose();snapshot?.dispose();invalidate()}
+    const whenStill=()=>{
+      if(document.hidden||!visible.current||scene.userData.massingMotion||performance.now()-moving.current<450){
+        timer=window.setTimeout(whenStill,150)
+      }else void prepare()
+    }
+    let timer:number|undefined
+    const frame=requestAnimationFrame(whenStill)
+    return()=>{cancelled=true;window.clearTimeout(timer);cancelAnimationFrame(frame);current.current=null;worker?.dispose();if(tracer)releaseTracer(tracer,shared);quad?.dispose();denoise?.dispose();sky?.dispose();snapshot?.dispose();invalidate()}
   },[gl,scene,camera,invalidate,revision,golden,loading])
   useEffect(()=>{
     const orbit=controls as OrbitControls|undefined
@@ -98,14 +103,13 @@ export default function MassingRaytracer({revision,golden,quality,onStatus}:{rev
     if(!matrix.current.equals(camera.matrixWorld)||!projection.current.equals(camera.projectionMatrix)){
       matrix.current.copy(camera.matrixWorld);projection.current.copy(camera.projectionMatrix);moving.current=now;dirtyCamera.current=true
     }
-    if(dragging.current||now-moving.current<450){
+    if(dragging.current||now-moving.current<450||scene.userData.massingMotion){
       gl.render(scene,camera)
-      const sample=motion.current,dt=now-sample.last;sample.last=now
-      if(dt>0&&dt<200){sample.frames++;sample.ms+=dt}
-      if(sample.ms>=600){sample.fps=Math.round(sample.frames*1000/sample.ms);sample.frames=0;sample.ms=0;lastReport.current=now;report.current({phase:'moving',samples:0,target,gpu:gpu.current,progress:0,movementFps:sample.fps})}
+      if(!reportedMotion.current){reportedMotion.current=true;report.current({phase:'moving',samples:0,target,gpu:gpu.current,progress:0})}
       invalidate();return
     }
-    if(dirtyCamera.current){tracer.updateCamera();dirtyCamera.current=false;completionReported.current=false;started.current=now;lastReport.current=0;lastPresent.current=-Infinity;motion.current.last=0;motion.current.frames=0;motion.current.ms=0}
+    reportedMotion.current=false
+    if(dirtyCamera.current){tracer.updateCamera();dirtyCamera.current=false;completionReported.current=false;started.current=now;lastReport.current=0;lastPresent.current=-Infinity}
     try{
       const scale=raytraceRenderScale(settings.current,size.width,size.height,gl.getPixelRatio(),gpu.current)
       if(Math.abs(tracer.renderScale-scale)>1e-6){tracer.renderScale=scale;tracer.reset();completionReported.current=false;lastPresent.current=-Infinity;lastReport.current=0}
@@ -116,7 +120,7 @@ export default function MassingRaytracer({revision,golden,quality,onStatus}:{rev
       tracer.renderSample()
       if(tracer.renderToCanvas)lastPresent.current=now
       const complete=tracer.samples>=target&&tracer.renderToCanvas
-      if(complete?!completionReported.current:now-lastReport.current>500){lastReport.current=now;completionReported.current=complete;report.current({phase:complete?'complete':'rendering',samples:Math.floor(tracer.samples),target,gpu:gpu.current,progress:1,elapsedMs:Math.round(now-started.current),renderWidth:tracer.target.width,renderHeight:tracer.target.height,movementFps:motion.current.fps})}
+      if(complete?!completionReported.current:now-lastReport.current>500){lastReport.current=now;completionReported.current=complete;report.current({phase:complete?'complete':'rendering',samples:Math.floor(tracer.samples),target,gpu:gpu.current,progress:1,elapsedMs:Math.round(now-started.current),renderWidth:tracer.target.width,renderHeight:tracer.target.height})}
       if(!complete)invalidate()
     }catch(error){failed.current=true;report.current({phase:'error',samples:0,target,gpu:gpu.current,progress:0,message:error instanceof Error?error.message:'Enhanced lighting stopped. The view remains interactive.'});gl.render(scene,camera)}
   },1)

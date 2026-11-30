@@ -1,8 +1,9 @@
 /* eslint-disable react/immutability -- R3F camera, scene and control resources use Three's imperative API. */
-import {useEffect,useLayoutEffect,useMemo,useRef,type RefObject} from 'react'
+import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,type RefObject} from 'react'
 import {useFrame,useThree} from '@react-three/fiber'
 import {Environment,useGLTF,useTexture,useProgress} from '@react-three/drei'
 import {Box3,Group,Mesh,MeshStandardMaterial,MeshPhysicalMaterial,Vector3,PerspectiveCamera} from 'three'
+import type { Material } from 'three'
 import type {OrbitControls as Orbit} from 'three-stdlib'
 import type {BuildingModel} from '@/lib/engine/buildingModel.ts'
 import {siteContext} from '@/lib/three/siteContext.ts'
@@ -10,18 +11,29 @@ import {trafficPose} from '@/lib/three/vehicleGeometry.ts'
 import {PHOTO_ENVIRONMENTS,PHOTO_MAP_URLS,photoCameraPose,photoMaps,repeatPhotoMaps} from '@/lib/three/photoExterior.ts'
 
 const BASE='/exterior-assets/site-context/'
-function prepared(source:Group,length:number,car=false){
+function prepared(source:Group,length:number,car=false,materials?:Map<string,Material>){
  const root=source.clone(true),box=new Box3().setFromObject(root),size=box.getSize(new Vector3()),center=box.getCenter(new Vector3())
  const wrapper=new Group(),scale=length/(car?Math.max(size.x,size.z):size.y)
  root.position.sub(new Vector3(center.x,box.min.y,center.z));wrapper.add(root);wrapper.scale.setScalar(scale)
  // Source Ferrari's long axis is Z. Point the vehicle along the road (X).
  if(car&&size.z>size.x)wrapper.rotation.y=Math.PI/2
- root.traverse(o=>{if(o instanceof Mesh){o.castShadow=car;o.receiveShadow=true}})
+ root.traverse(o=>{
+  if(!(o instanceof Mesh))return
+  o.castShadow=car;o.receiveShadow=true
+  if(materials){
+   const detailed=(m:Material)=>materials.get(m.name)??m
+   o.material=Array.isArray(o.material)?o.material.map(detailed):detailed(o.material)
+  }
+ })
  return wrapper
 }
 
 export default function RealisticSiteEnvironment({building,traffic,golden,onReady,house}:{building:BuildingModel;traffic:boolean;golden:boolean;onReady:()=>void;house:RefObject<Group|null>}){
- const fleet=useGLTF(BASE+'ferrari-458.glb'),tree=useGLTF('/exterior-assets/photo/garden-tree.glb'),shrub=useGLTF('/exterior-assets/photo/garden-shrub.glb'),sourceMaps=useTexture(PHOTO_MAP_URLS)
+ const [fleet,tree,shrub,motionTree,motionShrub]=useGLTF([
+  BASE+'ferrari-458.glb','/exterior-assets/photo/garden-tree.glb','/exterior-assets/photo/garden-shrub.glb',
+  '/exterior-assets/photo/garden-tree-motion.glb','/exterior-assets/photo/garden-shrub-motion.glb',
+ ])
+ const sourceMaps=useTexture(PHOTO_MAP_URLS)
  const site=useMemo(()=>siteContext(building),[building]),{camera,controls,invalidate,gl,scene,size}=useThree()
  const cars=useMemo(()=>['#9a1720','#243c55','#5b5146'].map(color=>{
   const root=prepared(fleet.scene,4.5,true)
@@ -36,13 +48,28 @@ export default function RealisticSiteEnvironment({building,traffic,golden,onRead
   return {root,dispose:()=>colors.forEach(m=>m.dispose())}
  }),[fleet.scene])
  useEffect(()=>()=>cars.forEach(car=>car.dispose()),[cars])
- const trees=useMemo(()=>site.trees.map((_,i)=>prepared(tree.scene,5.8+(i%3)*.65)),[tree.scene,site])
- // A layered planting backdrop replaces an empty lawn-to-sky horizon. All
- // trunks sit outside the plot and reuse the same bounded, shared tree mesh.
- const backdrop=useMemo(()=>Array.from({length:12},(_,i)=>({root:prepared(tree.scene,9+(i%4)*.6),x:site.centerX-44+i*8,z:8+(i%2)*4})),[tree.scene,site])
+ const plants=useMemo(()=>{
+  const materialMaps=new Map([tree.scene,shrub.scene].map(source=>{
+   const materials=new Map<string,Material>()
+   source.traverse(object=>{
+    if(object instanceof Mesh)for(const material of [object.material].flat())materials.set(material.name,material)
+   })
+   return [source,materials]
+  }))
+  const at=(source:Group,proxy:Group,height:number,x:number,z:number,rotation=0)=>({
+   detail:prepared(source,height),motion:prepared(proxy,height,false,materialMaps.get(source)),
+   position:[x,site.grade,z] as [number,number,number],rotation,
+  })
+  return [
+   ...site.trees.map(([x,z],i)=>at(tree.scene,motionTree.scene,5.8+(i%3)*.65,x,z,i*1.7)),
+   ...Array.from({length:12},(_,i)=>at(tree.scene,motionTree.scene,9+(i%4)*.6,site.centerX-44+i*8,8+(i%2)*4,i*2.1)),
+   ...Array.from({length:8},(_,i)=>at(shrub.scene,motionShrub.scene,.6+(i%3)*.05,i<4?-.6:site.width+.6,-2-(i%4)*(site.depth-4)/3,i*1.7)),
+  ]
+ },[tree.scene,shrub.scene,motionTree.scene,motionShrub.scene,site])
+ const detailedPlants=useRef<Group>(null),motionPlants=useRef<Group>(null)
  const time=useRef(0),visible=useRef(true),ready=useRef(false)
+ const lastTrafficFrame=useRef(false)
  const loading=useProgress(s=>s.active)
- const shrubs=useMemo(()=>Array.from({length:8},(_,i)=>prepared(shrub.scene,.6+(i%3)*.05)),[shrub.scene])
  const textures=useMemo(()=>{const result=photoMaps(sourceMaps,gl.capabilities.getMaxAnisotropy());repeatPhotoMaps(result.maps,'asphalt',site.roadLength/2,3.5);repeatPhotoMaps(result.maps,'lawn',1500,1500);repeatPhotoMaps(result.maps,'concrete_floor',4,1);repeatPhotoMaps(result.maps,'painted_plaster',4,4);return result},[sourceMaps,gl,site])
  useEffect(()=>()=>textures.dispose(),[textures])
  const maps=textures.maps
@@ -59,20 +86,34 @@ export default function RealisticSiteEnvironment({building,traffic,golden,onRead
   if(orbit){orbit.target.copy(target);orbit.update()}
   invalidate()
  },[site,building,camera,controls,invalidate,size.width,size.height,loading,house])
- useEffect(()=>{
-  const observer=new IntersectionObserver(([entry])=>{visible.current=entry.isIntersecting},{threshold:.01})
-  observer.observe(gl.domElement)
-  const timer=traffic?window.setInterval(()=>{if(visible.current&&!document.hidden)invalidate()},1000/30):undefined
-  return()=>{observer.disconnect();if(timer)window.clearInterval(timer)}
- },[traffic,invalidate,gl])
- useFrame((_,delta)=>{
-  if(!ready.current){ready.current=true;requestAnimationFrame(onReady)}
-  if(traffic&&visible.current&&!document.hidden)time.current+=Math.min(delta,.08)
+ const moveCars=useCallback((elapsed:number)=>{
   cars.forEach(({root},i)=>{
-   const pose=trafficPose(time.current,i,site.roadLength,site.centerX,site.roadZ,cars.length)
+   const pose=trafficPose(elapsed,i,site.roadLength,site.centerX,site.roadZ,cars.length)
    root.position.set(pose.x,site.grade+.025,pose.z)
    root.rotation.y=pose.yaw
   })
+ },[cars,site])
+ useLayoutEffect(()=>{moveCars(time.current);invalidate()},[moveCars,invalidate])
+ useEffect(()=>{
+  const wake=()=>{if(visible.current&&!document.hidden)invalidate();else lastTrafficFrame.current=false}
+  const observer=new IntersectionObserver(([entry])=>{visible.current=entry.isIntersecting;wake()},{threshold:.01})
+  observer.observe(gl.domElement)
+  document.addEventListener('visibilitychange',wake)
+  wake()
+  return()=>{observer.disconnect();document.removeEventListener('visibilitychange',wake);lastTrafficFrame.current=false}
+ },[traffic,invalidate,gl])
+ useFrame((_,delta)=>{
+  if(!ready.current){ready.current=true;requestAnimationFrame(onReady)}
+  const motion=scene.userData.massingMotion===true
+  if(detailedPlants.current)detailedPlants.current.visible=!motion
+  if(motionPlants.current)motionPlants.current.visible=motion
+  const playing=traffic&&visible.current&&!document.hidden
+  if(playing){
+   if(lastTrafficFrame.current)time.current+=Math.min(delta,.08)
+   moveCars(time.current)
+   invalidate()
+  }
+  lastTrafficFrame.current=playing
  })
  return <>
   <fog attach="fog" args={[golden?'#d6c5ab':'#c9dce8',75,180]}/>
@@ -90,9 +131,12 @@ export default function RealisticSiteEnvironment({building,traffic,golden,onRead
    <mesh position={[0,home.h+.08,0]} castShadow><boxGeometry args={[home.w+.35,.16,home.d+.35]}/><meshStandardMaterial color="#b2aba1" roughness={.85}/></mesh>
    {[1.4,4.1].flatMap((y,level)=>[-home.w*.28,home.w*.28].map((x,j)=><group key={`${level}-${j}`} position={[x,y,-home.d/2-.03]}><mesh><boxGeometry args={[1.65,1.25,.06]}/><meshStandardMaterial color="#34494c" roughness={.22} metalness={.25}/></mesh><mesh position={[0,.72,-.12]} castShadow><boxGeometry args={[1.9,.1,.5]}/><meshStandardMaterial color="#e3dbce" roughness={.85}/></mesh></group>))}
   </group>)}
-  {trees.map((root,i)=><group key={i} position={[site.trees[i][0],site.grade,site.trees[i][1]]} rotation={[0,i*1.7,0]}><primitive object={root} dispose={null}/></group>)}
-  {backdrop.map(({root,x,z},i)=><group key={'backdrop'+i} position={[x,site.grade,z]} rotation={[0,i*2.1,0]}><primitive object={root} dispose={null}/></group>)}
-  {shrubs.map((root,i)=><group key={'shrub'+i} position={[i<4?-.6:site.width+.6,site.grade,-2-(i%4)*(site.depth-4)/3]} rotation={[0,i*1.7,0]}><primitive object={root} dispose={null}/></group>)}
+  <group ref={detailedPlants} name="Detailed garden planting" userData={{raytracePlanting:true}}>
+   {plants.map((plant,i)=><group key={i} position={plant.position} rotation={[0,plant.rotation,0]}><primitive object={plant.detail} dispose={null}/></group>)}
+  </group>
+  <group ref={motionPlants} name="Live garden planting" visible={false} userData={{motionPlanting:true}}>
+   {plants.map((plant,i)=><group key={i} position={plant.position} rotation={[0,plant.rotation,0]}><primitive object={plant.motion} dispose={null}/></group>)}
+  </group>
   {cars.map(({root},i)=><primitive key={i} object={root} dispose={null}/>)}
  </group></>
 }

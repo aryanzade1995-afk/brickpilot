@@ -1,4 +1,4 @@
-import { Color, Light, Material, Mesh, MeshBasicMaterial, MeshStandardMaterial, RectAreaLight, Scene, Vector3 } from 'three'
+import { Color, Light, Material, Mesh, MeshBasicMaterial, MeshStandardMaterial, RectAreaLight, Scene, Vector3, type Object3D } from 'three'
 
 /** A read-only snapshot of the visible model. Geometry and texture ownership
  * stays with the existing viewer; only converted unlit materials are owned here. */
@@ -10,7 +10,11 @@ export function raytraceScene(source:Scene,golden=false){
     scene.environmentIntensity=source.environmentIntensity;scene.backgroundIntensity=source.backgroundIntensity;scene.backgroundBlurriness=source.backgroundBlurriness
     scene.environmentRotation.copy(source.environmentRotation);scene.backgroundRotation.copy(source.backgroundRotation)
   }
-  source.traverseVisible(object=>{
+  const collect=(object:Object3D)=>{
+    // The lighter planting is only for live motion. Still renders always
+    // use the detailed trees, even if a snapshot follows a camera gesture.
+    if(object.userData.motionPlanting||(!object.visible&&!object.userData.raytracePlanting))return
+    for(const child of object.children)collect(child)
     if(object instanceof Light&&object.userData.photographicLight){const light=object.clone();light.matrix.copy(object.matrixWorld);light.matrixAutoUpdate=false;scene.add(light);return}
     if(!(object instanceof Mesh))return
     const materials=Array.isArray(object.material)?object.material:[object.material]
@@ -41,7 +45,8 @@ export function raytraceScene(source:Scene,golden=false){
     }
     mesh.material=Array.isArray(object.material)?materials.map(convert):convert(object.material)
     scene.add(mesh)
-  })
+  }
+  collect(source)
   // Photographed lighting already contains its physical sunlight. Do not add
   // a second remote emitter: it causes grazing-ray instability on Intel GPUs.
   if(source.userData.photographicExterior)return {scene,dispose:()=>owned.forEach(material=>material.dispose())}
@@ -56,6 +61,6 @@ export function raytraceScene(source:Scene,golden=false){
   return {scene,dispose:()=>owned.forEach(material=>material.dispose())}
 }
 
-export type RaytraceStatus={phase:'preparing'|'moving'|'rendering'|'complete'|'error';samples:number;target:number;gpu:string;progress:number;message?:string;elapsedMs?:number;renderWidth?:number;renderHeight?:number;movementFps?:number}
+export type RaytraceStatus={phase:'preparing'|'moving'|'rendering'|'complete'|'error';samples:number;target:number;gpu:string;progress:number;message?:string;elapsedMs?:number;renderWidth?:number;renderHeight?:number}
 export const RAYTRACE_SAMPLES={balanced:64,fine:128,photo:384} as const
 export type RaytraceQuality=keyof typeof RAYTRACE_SAMPLES

@@ -68,3 +68,19 @@ test('vegetation assets retain licensed source records and bounded browser geome
   assert.ok(triangles<=item.triangleBudget+10);assert.ok(triangles>1000)
  }
 })
+
+test('live planting reuses the detailed materials without shipping a second copy of its textures',async()=>{
+ const root=new URL('../public/exterior-assets/photo/',import.meta.url)
+ const manifest=JSON.parse(await readFile(new URL('motion-vegetation-manifest.json',root),'utf8'))
+ assert.equal(manifest.length,2)
+ const gltf=bytes=>JSON.parse(bytes.subarray(20,20+bytes.readUInt32LE(12)).toString('utf8'))
+ for(const item of manifest){
+  const bytes=await readFile(new URL(item.file,root))
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),item.sha256)
+  const proxy=gltf(bytes),detail=gltf(await readFile(new URL(item.file.replace('-motion',''),root)))
+  assert.equal(proxy.images?.length??0,0)
+  assert.deepEqual(proxy.materials.map(m=>m.name),detail.materials.map(m=>m.name))
+  const triangles=model=>model.meshes.flatMap(m=>m.primitives).reduce((n,p)=>n+model.accessors[p.indices].count/3,0)
+  assert.ok(triangles(proxy)<=item.triangleBudget+10&&triangles(proxy)<triangles(detail)/3)
+ }
+})

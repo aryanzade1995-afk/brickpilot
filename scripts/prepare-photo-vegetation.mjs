@@ -3,6 +3,21 @@ import {resolve,dirname} from 'node:path'
 import {createHash} from 'node:crypto'
 import {runBlender} from '../server/blender-process.mjs'
 const root=resolve('output/photo-vegetation-source'),output=resolve('public/exterior-assets/photo'),records=[]
+if(process.argv.includes('--motion')){
+ const sources=JSON.parse(await readFile(resolve(output,'vegetation-manifest.json'),'utf8'))
+ await mkdir(root,{recursive:true})
+ for(const item of sources){
+  const file=item.file.replace('.glb','-motion.glb'),budget=item.asset==='tree_small_02'?10000:3500
+  const request=resolve(root,`${item.asset}-motion.json`)
+  await writeFile(request,JSON.stringify({input:resolve(output,item.file),output:resolve(output,file),budget,source:item.source,geometryOnly:true}))
+  await runBlender([request],resolve(root,`${item.asset}-motion.log`),300000,'4',undefined,'blender/photo_vegetation.py')
+  const bytes=await readFile(resolve(output,file))
+  records.push({...item,file,triangleBudget:budget,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')})
+  console.log('Prepared',file,bytes.length)
+ }
+ await writeFile(resolve(output,'motion-vegetation-manifest.json'),JSON.stringify(records,null,2)+'\n')
+ process.exit(0)
+}
 for(const [id,budget,name] of [['tree_small_02',90000,'garden-tree'],['shrub_04',14000,'garden-shrub']]){
  let metadata
  try{metadata=JSON.parse(await readFile(`output/photo-${id}.json`,'utf8'))}catch{

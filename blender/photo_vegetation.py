@@ -20,6 +20,18 @@ for obj in meshes:
         bpy.ops.object.modifier_apply(modifier=modifier.name)
     obj['asset_source'] = config['source']
     obj['asset_license'] = 'CC0-1.0'
+if config.get('geometryOnly'):
+    placeholders = {}
+    for obj in meshes:
+        for slot in obj.material_slots:
+            original = slot.material
+            if original is None:
+                continue
+            if original not in placeholders:
+                name = original.name
+                original.name = f'{name} source'
+                placeholders[original] = bpy.data.materials.new(name)
+            slot.material = placeholders[original]
 actual = sum(sum(len(face.vertices) - 2 for face in obj.data.polygons) for obj in meshes)
 print('VEGETATION_TRIANGLES', total, '->', actual, flush=True)
 Path(config['output']).parent.mkdir(parents=True, exist_ok=True)
