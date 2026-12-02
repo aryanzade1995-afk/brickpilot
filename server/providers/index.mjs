@@ -59,7 +59,7 @@ export async function generateInteriorWithFallback(job, onFallback) {
 /** Building renders try the configured provider order before the source-preview fallback. */
 export async function generateBuildingWithFallback(job, registry = REGISTRY) {
   const attempts = []
-  for (const activeId of geminiFirst() ? ['gemini-web','comfyui','mock'] : ['comfyui','gemini-web','mock']) {
+  for (const activeId of geminiFirst() ? ['gemini-web','gemini','comfyui','mock'] : ['gemini','comfyui','gemini-web','mock']) {
     const provider = registry[activeId]
     try {
       const health = await provider.healthy()
@@ -76,7 +76,7 @@ export async function generateBuildingWithFallback(job, registry = REGISTRY) {
 }
 
 export async function buildingRenderHealth() {
-  for (const provider of geminiFirst() ? [geminiWeb,comfyui] : [comfyui,geminiWeb]) {
+  for (const provider of geminiFirst() ? [geminiWeb,gemini,comfyui] : [gemini,comfyui,geminiWeb]) {
     const health = await provider.healthy().catch(()=>({reachable:false}))
     if (health.reachable) return {ok:true,reachable:true,configured:true,mock:false,provider:provider.id,note:''}
   }

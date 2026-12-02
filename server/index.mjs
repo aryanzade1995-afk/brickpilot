@@ -10,6 +10,7 @@ import { handleRoomExperience } from './room-ai-service.mjs'
 import {handleWalkthroughLighting} from './walkthrough-lighting.mjs'
 import {handleReferenceFacades} from './reference-facades.mjs'
 import { handleExistingPlan } from './existing-plan.mjs'
+import { handleCopilotRequest } from './copilot.mjs'
 /*
  * Formstead server — serves the built SPA and proxies the image-model API
  * so the key stays server-side. Zero dependencies (Node ≥ 18, global fetch).
@@ -154,6 +155,10 @@ const server = createServer(async (req, res) => {
       'access-control-allow-headers': 'content-type',
     })
     return res.end()
+  }
+
+  if (req.url?.startsWith('/api/copilot/')) {
+    return handleCopilotRequest(req, res, readJson)
   }
 
   if (await handleProjectReview(req, res, readJson)) return
