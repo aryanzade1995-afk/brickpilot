@@ -34,7 +34,7 @@ RUN mkdir -p /app/output/villa /app/output/tools
 
 ENV NODE_ENV=production
 ENV PORT=10000
-ENV BLENDER_BIN=blender
+ENV BLENDER_BIN=/usr/bin/blender
 EXPOSE 10000
 
 CMD ["npm", "start"]
