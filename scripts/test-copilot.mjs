@@ -52,7 +52,10 @@ test('executeCopilotActions updates studio brief and navigates cleanly', () => {
       { name: 'set_project_name', args: { name: 'Patil Villa' } },
       { name: 'set_plot_size', args: { guntha: 2 } },
       { name: 'set_road_edges', args: { edges: ['E'] } },
-      { name: 'set_levels', args: { storeys: 2, plinthM: 2 } },
+      { name: 'set_levels', args: { storeys: 2, plinthM: 3.2 } },
+      { name: 'set_household', args: { adults: 2, seniors: 1, stepFree: true, guests: 'frequent' } },
+      { name: 'set_entry', args: { primarySide: 'E', design: 'indian-carved', mainDoorWidth: 1600, ramp: true } },
+      { name: 'set_solar', args: { intention: 'install-now', capacityKwp: 5 } },
       { name: 'set_style', args: { character: 'modern-box' } },
       { name: 'advance_brief_step', args: { direction: 'next' } },
       { name: 'navigate_workspace', args: { path: '/workspace/directions' } },
@@ -75,7 +78,14 @@ test('executeCopilotActions updates studio brief and navigates cleanly', () => {
   assert.equal(brief.project.name, 'Patil Villa')
   assert.deepEqual(brief.site.roadEdges, ['E'])
   assert.equal(brief.levels.storeys, 2)
-  assert.equal(brief.levels.plinthHeightM, 2)
+  assert.equal(brief.levels.floorToFloor, 3.2)
+  assert.equal(brief.spaces.stepFree, true)
+  assert.equal(brief.household.guests, 'frequent')
+  assert.equal(brief.entry.primarySide, 'E')
+  assert.equal(brief.entry.design, 'indian-carved')
+  assert.equal(brief.entry.mainDoorWidth, 1600)
+  assert.equal(brief.solar.intention, 'install-now')
+  assert.equal(brief.solar.inputs.request.kind, 'capacity')
   assert.equal(brief.style.character, 'modern-box')
   assert.equal(currentStep, 1)
   assert.equal(navigatedTo, '/workspace/directions')

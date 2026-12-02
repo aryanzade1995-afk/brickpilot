@@ -1,16 +1,28 @@
 import { guideRequestSchema, guideFacts } from '../src/lib/walkthrough/guide.ts'
 import { answerWalkthrough } from './providers/gemini-web.mjs'
+import { answerWalkthroughWithGemini } from './providers/gemini.mjs'
 
 const send = (res, status, value) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(value)) }
 let active = 0
-export async function answerGuide(payload, { answer = answerWalkthrough, signal } = {}) {
+export async function answerGuide(payload, { answer, signal } = {}) {
   const p = guideRequestSchema.parse(payload)
+  const resolver = answer ?? (process.env.GEMINI_API_KEY ? answerWalkthroughWithGemini : answerWalkthrough)
   try {
-    const text = await answer({ question: p.question, context: p.context, language: p.language, signal })
+    const text = await resolver({ question: p.question, context: p.context, language: p.language, signal })
     if (typeof text !== 'string' || !text.trim() || text.length > 4000) throw new Error('Invalid guide response')
     return { answer: text.trim(), mode: 'ai', planId: p.context.planId, roomId: p.context.currentRoomId }
   } catch (error) {
     if (signal?.aborted) throw error
+    if (!answer && process.env.GEMINI_API_KEY) {
+      try {
+        const text = await answerWalkthrough({ question: p.question, context: p.context, language: p.language, signal })
+        if (typeof text === 'string' && text.trim() && text.length <= 4000) {
+          return { answer: text.trim(), mode: 'ai', planId: p.context.planId, roomId: p.context.currentRoomId }
+        }
+      } catch {
+        // fall through to deterministic facts
+      }
+    }
     return { answer: guideFacts(p.question, p.context, p.language), mode: 'facts', planId: p.context.planId, roomId: p.context.currentRoomId }
   }
 }

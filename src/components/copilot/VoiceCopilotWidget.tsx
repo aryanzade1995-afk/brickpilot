@@ -70,6 +70,8 @@ export function VoiceCopilotWidget() {
   const lastPromptRef = useRef<string>('')
   const lastSignatureRef = useRef<string>('')
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const mediaChunksRef = useRef<Blob[]>([])
   const skipWatcherRef = useRef(false)
 
   const setBriefStep = useCallback(
@@ -117,12 +119,12 @@ export function VoiceCopilotWidget() {
       facing: brief.site.facing,
       climate: brief.site.climate,
       storeys: brief.levels.storeys,
-      plinthM: brief.levels.plinthHeightM,
+      floorToFloor: brief.levels.floorToFloor,
       bedroomsWithBath: brief.rooms.bedroomsWithBath,
       bedroomsNoBath: brief.rooms.bedroomsNoBath,
       sharedBaths: brief.rooms.sharedBaths,
-      pooja: brief.rooms.pooja.present,
-      parking: brief.rooms.parking,
+      pooja: brief.rooms.priorities.pooja,
+      parking: brief.rooms.priorities.coveredParking,
       style: brief.style.character,
       vastu: brief.lifestyle.vastu,
     }),
@@ -178,9 +180,9 @@ export function VoiceCopilotWidget() {
     }
   }, [isVisible, guidedActive, pathname, currentQuestion, brief, step, sub, setBriefStep, speak])
 
-  const runCommand = useCallback(
-    async (transcript: string) => {
-      if (!transcript.trim()) return
+  const sendCommand = useCallback(
+    async (payload: { transcript?: string; audioBase64?: string; mimeType?: string }) => {
+      if (!payload.transcript?.trim() && !payload.audioBase64) return
       setBusy(true)
       setError('')
       try {
@@ -188,7 +190,7 @@ export function VoiceCopilotWidget() {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
-            transcript,
+            ...payload,
             route: pathname,
             language,
             currentQuestion: currentQuestion ? lastPromptRef.current : getWorkspacePrompt(pathname),
@@ -224,6 +226,11 @@ export function VoiceCopilotWidget() {
     [pathname, language, currentQuestion, stateSnapshot, step, sub, setBriefStep, navigate, speak],
   )
 
+  const runCommand = useCallback(
+    (transcript: string) => sendCommand({ transcript }),
+    [sendCommand],
+  )
+
   const narratePage = useCallback(async () => {
     setBusy(true)
     setError('')
@@ -254,13 +261,54 @@ export function VoiceCopilotWidget() {
       setListening(false)
       return
     }
+    if (listening && mediaRecorderRef.current?.state === 'recording') {
+      mediaRecorderRef.current.stop()
+      setListening(false)
+      return
+    }
     const win = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionLike
       webkitSpeechRecognition?: new () => SpeechRecognitionLike
     }
     const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition
     if (!SpeechRec) {
-      setError('Live mic recognition is not supported in this browser. Use the text box below.')
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+        setError('Microphone recording is not supported in this browser. Use the text box below.')
+        return
+      }
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel()
+      setError('')
+      void navigator.mediaDevices
+        .getUserMedia({ audio: true })
+        .then((stream) => {
+          const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : ''
+          const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
+          mediaChunksRef.current = []
+          recorder.ondataavailable = (e) => {
+            if (e.data.size > 0) mediaChunksRef.current.push(e.data)
+          }
+          recorder.onstop = () => {
+            stream.getTracks().forEach((t) => t.stop())
+            const resolvedMime = recorder.mimeType || 'audio/webm'
+            const blob = new Blob(mediaChunksRef.current, { type: resolvedMime })
+            mediaChunksRef.current = []
+            if (blob.size === 0) return
+            const reader = new FileReader()
+            reader.onloadend = () => {
+              const result = typeof reader.result === 'string' ? reader.result : ''
+              const audioBase64 = result.includes(',') ? result.split(',')[1] : ''
+              if (audioBase64) void sendCommand({ audioBase64, mimeType: resolvedMime })
+            }
+            reader.readAsDataURL(blob)
+          }
+          mediaRecorderRef.current = recorder
+          setListening(true)
+          recorder.start()
+        })
+        .catch((err) => {
+          setListening(false)
+          setError(String((err as Error)?.message || 'Microphone permission denied.'))
+        })
       return
     }
     try {
@@ -286,7 +334,7 @@ export function VoiceCopilotWidget() {
       setListening(false)
       setError(String((err as Error)?.message || err))
     }
-  }, [listening, language, runCommand])
+  }, [listening, language, runCommand, sendCommand])
 
   const skipQuestion = () => {
     if (pathname !== '/workspace') return

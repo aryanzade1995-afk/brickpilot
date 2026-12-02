@@ -3,7 +3,7 @@
  * so the frontend executes deterministic Zustand/Router updates. */
 
 const KEY = () => process.env.GEMINI_API_KEY || ''
-const MODEL = () => process.env.COPILOT_MODEL || 'gemini-2.5-flash'
+const MODEL = () => process.env.COPILOT_MODEL || 'gemini-3.5-flash-lite'
 const ENDPOINT = (key) =>
   `https://generativelanguage.googleapis.com/v1beta/models/${MODEL()}:generateContent?key=${key}`
 
@@ -120,6 +120,47 @@ const COPILOT_TOOLS = [
         },
       },
       required: ['character'],
+    },
+  },
+  {
+    name: 'set_household',
+    description: 'Set household members, step-free mobility access, overnight guests, or household staff.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        adults: { type: 'INTEGER' },
+        seniors: { type: 'INTEGER' },
+        children: { type: 'INTEGER' },
+        stepFree: { type: 'BOOLEAN' },
+        guests: { type: 'STRING', enum: ['rare', 'occasional', 'frequent'] },
+        staff: { type: 'STRING', enum: ['none', 'daily', 'liveIn'] },
+      },
+    },
+  },
+  {
+    name: 'set_entry',
+    description: 'Set primary entry side, entrance door design, main door clear width (mm), or wheelchair ramp.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        primarySide: { type: 'STRING', enum: ['auto', 'N', 'E', 'S', 'W'] },
+        design: { type: 'STRING', enum: ['auto', 'indian-carved', 'wide-pivot', 'framed-portico', 'stone-surround'] },
+        mainDoorWidth: { type: 'INTEGER' },
+        ramp: { type: 'BOOLEAN' },
+      },
+    },
+  },
+  {
+    name: 'set_solar',
+    description: 'Configure rooftop solar intention, target capacity (kWp), panel count, or monthly consumption (kWh).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        intention: { type: 'STRING', enum: ['undecided', 'not-included', 'reserve-space', 'install-now'] },
+        capacityKwp: { type: 'NUMBER' },
+        panelCount: { type: 'INTEGER' },
+        monthlyConsumptionKwh: { type: 'NUMBER' },
+      },
     },
   },
   {

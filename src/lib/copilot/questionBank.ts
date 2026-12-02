@@ -104,6 +104,29 @@ export const BRIEF_QUESTIONS: GuidedQuestion[] = [
     signature: (b) => `${b.site.facing}|${b.site.climate}`,
   },
   {
+    id: 'family-household',
+    step: 2,
+    sub: 0,
+    route: '/workspace',
+    fieldKey: 'household.members',
+    prompts: [
+      'Who will live in this home? Tell me how many adults, seniors, or children, and whether you need step-free access.',
+      'Let us plan for your family—how many people will live here, and are there any seniors needing a ground-floor room?',
+      'Tell me about your household members, overnight guests, or if you need step-free mobility access.',
+      'How big is your family? Say something like "2 adults, 1 senior, step-free needed" or tap to add members.',
+      'Who are we designing this home for—adults, kids, seniors, or live-in staff?',
+    ],
+    confirmations: [
+      'Household details saved!',
+      'Got it—your family setup is updated.',
+      'Wonderful, noted who will be living here.',
+      'Family members and accessibility updated!',
+      'Saved your household profile.',
+    ],
+    signature: (b) =>
+      `${b.household.members.map((m) => m.role).join(',')}|${b.spaces.stepFree}|${b.household.guests}|${b.household.staff}`,
+  },
+  {
     id: 'lifestyle-vastu',
     step: 2,
     sub: 1,
@@ -123,7 +146,7 @@ export const BRIEF_QUESTIONS: GuidedQuestion[] = [
       'Saved your household preferences.',
       'Great, now let us decide how many floors.',
     ],
-    signature: (b) => `${b.lifestyle.vastu}|${b.lifestyle.wfhPeople}`,
+    signature: (b) => `${b.lifestyle.vastu}|${b.lifestyle.wfhCount}`,
   },
   {
     id: 'levels-storeys',
@@ -145,7 +168,7 @@ export const BRIEF_QUESTIONS: GuidedQuestion[] = [
       'Levels saved! Moving to rooms.',
       'Great choice on the storeys.',
     ],
-    signature: (b) => `${b.levels.storeys}|${b.levels.plinthHeightM ?? 1}`,
+    signature: (b) => `${b.levels.storeys}|${b.levels.floorToFloor}`,
   },
   {
     id: 'rooms-count',
@@ -168,7 +191,7 @@ export const BRIEF_QUESTIONS: GuidedQuestion[] = [
       'Noted! Moving to style next.',
     ],
     signature: (b) =>
-      `${b.rooms.bedroomsWithBath}-${b.rooms.bedroomsNoBath}-${b.rooms.sharedBaths}-${b.rooms.studies}-${b.rooms.pooja.present}-${b.rooms.parking}`,
+      `${b.rooms.bedroomsWithBath}-${b.rooms.bedroomsNoBath}-${b.rooms.sharedBaths}-${b.rooms.studies}-${b.rooms.priorities.pooja}-${b.rooms.priorities.coveredParking}`,
   },
   {
     id: 'style-character',
@@ -191,6 +214,28 @@ export const BRIEF_QUESTIONS: GuidedQuestion[] = [
       'Saved your design personality!',
     ],
     signature: (b) => b.style.character,
+  },
+  {
+    id: 'entry-access',
+    step: 6,
+    sub: 0,
+    route: '/workspace',
+    fieldKey: 'entry.design',
+    prompts: [
+      'How should your main entrance look and which side should it face—Auto, North, East, South, or West?',
+      'Tell me your preferred entrance design—like Indian carved double-door, wide pivot, or framed portico—and if you want a wheelchair ramp.',
+      'Let us set up the main entry! Pick a doorway style, door width, or say "East entry with carved door".',
+      'Which side should the front door be on, and what entrance style would you like?',
+      'Almost at review—do you have a preference for your main entrance side, door style, or wheelchair ramp?',
+    ],
+    confirmations: [
+      'Entrance details saved! Ready for final review.',
+      'Main door and entry setup updated!',
+      'Great, your front entrance is configured.',
+      'Entry preferences locked in!',
+      'Awesome—let us do a quick final review next.',
+    ],
+    signature: (b) => `${b.entry.primarySide}|${b.entry.design}|${b.entry.mainDoorWidth}|${String(b.entry.ramp ?? '')}`,
   },
   {
     id: 'review-generate',

@@ -1,6 +1,6 @@
 import { useStudio } from '@/state/studio.ts'
 import { useLanguage, type Language } from '@/lib/i18n/index.ts'
-import type { Character, Climate, Direction, Vastu } from '@/lib/model/brief.ts'
+import type { Brief, Character, Direction } from '@/lib/model/brief.ts'
 
 export interface CopilotAction {
   name: string
@@ -88,7 +88,7 @@ export function executeCopilotActions(actions: CopilotAction[], ctx: ExecutionCo
         const climate = String(args.climate || '')
         if (['unknown', 'hot-dry', 'warm-humid', 'composite', 'temperate', 'cold'].includes(climate)) {
           edit((b) => {
-            b.site.climate = climate as Climate
+            b.site.climate = climate as Brief['site']['climate']
           })
           executedLabels.push(`Climate: ${climate}`)
         }
@@ -96,10 +96,18 @@ export function executeCopilotActions(actions: CopilotAction[], ctx: ExecutionCo
       }
 
       case 'set_vastu': {
-        const vastu = String(args.vastu || '')
-        if (['none', 'balanced', 'strict'].includes(vastu)) {
+        const rawVastu = String(args.vastu || '')
+        const vastuMap: Record<string, Brief['lifestyle']['vastu']> = {
+          none: 'ignore',
+          ignore: 'ignore',
+          balanced: 'prefer',
+          prefer: 'prefer',
+          strict: 'strict',
+        }
+        const vastu = vastuMap[rawVastu]
+        if (vastu) {
           edit((b) => {
-            b.lifestyle.vastu = vastu as Vastu
+            b.lifestyle.vastu = vastu
           })
           executedLabels.push(`Vastu: ${vastu}`)
         }
@@ -108,13 +116,13 @@ export function executeCopilotActions(actions: CopilotAction[], ctx: ExecutionCo
 
       case 'set_levels': {
         const storeys = typeof args.storeys === 'number' ? Math.max(1, Math.min(3, Math.round(args.storeys))) : null
-        const plinthM = typeof args.plinthM === 'number' ? Math.max(0.3, Math.min(3.5, args.plinthM)) : null
+        const floorToFloor = typeof args.plinthM === 'number' ? Math.max(2.7, Math.min(4.2, args.plinthM)) : null
         edit((b) => {
           if (storeys) b.levels.storeys = storeys
-          if (plinthM) b.levels.plinthHeightM = plinthM
+          if (floorToFloor) b.levels.floorToFloor = floorToFloor
         })
         if (storeys) executedLabels.push(`Floors: ${storeys}`)
-        if (plinthM) executedLabels.push(`Plinth: ${plinthM} m`)
+        if (floorToFloor) executedLabels.push(`Floor height: ${floorToFloor} m`)
         break
       }
 
@@ -122,10 +130,10 @@ export function executeCopilotActions(actions: CopilotAction[], ctx: ExecutionCo
         edit((b) => {
           if (typeof args.bedroomsWithBath === 'number') b.rooms.bedroomsWithBath = Math.max(0, Math.min(8, Math.round(args.bedroomsWithBath)))
           if (typeof args.bedroomsNoBath === 'number') b.rooms.bedroomsNoBath = Math.max(0, Math.min(8, Math.round(args.bedroomsNoBath)))
-          if (typeof args.sharedBaths === 'number') b.rooms.sharedBaths = Math.max(0, Math.min(8, Math.round(args.sharedBaths)))
+          if (typeof args.sharedBaths === 'number') b.rooms.sharedBaths = Math.max(0, Math.min(6, Math.round(args.sharedBaths)))
           if (typeof args.studies === 'number') b.rooms.studies = Math.max(0, Math.min(4, Math.round(args.studies)))
-          if (typeof args.pooja === 'boolean') b.rooms.pooja.present = args.pooja
-          if (typeof args.parking === 'boolean') b.rooms.parking = args.parking
+          if (typeof args.pooja === 'boolean') b.rooms.priorities.pooja = args.pooja
+          if (typeof args.parking === 'boolean') b.rooms.priorities.coveredParking = args.parking
         })
         executedLabels.push('Rooms updated')
         break
@@ -142,6 +150,70 @@ export function executeCopilotActions(actions: CopilotAction[], ctx: ExecutionCo
         break
       }
 
+      case 'set_household': {
+        edit((b) => {
+          const adults = typeof args.adults === 'number' ? Math.max(0, Math.min(10, Math.round(args.adults))) : null
+          const seniors = typeof args.seniors === 'number' ? Math.max(0, Math.min(10, Math.round(args.seniors))) : null
+          const children = typeof args.children === 'number' ? Math.max(0, Math.min(10, Math.round(args.children))) : null
+          if (adults !== null || seniors !== null || children !== null) {
+            const members: typeof b.household.members = []
+            for (let i = 0; i < (adults ?? 2); i++) members.push({ role: 'adult', needsGroundFloor: false })
+            for (let i = 0; i < (seniors ?? 0); i++) members.push({ role: 'senior', needsGroundFloor: true, floor: 0 })
+            for (let i = 0; i < (children ?? 0); i++) members.push({ role: 'child', needsGroundFloor: false })
+            if (members.length > 0) b.household.members = members.slice(0, 20)
+          }
+          if (typeof args.stepFree === 'boolean') b.spaces.stepFree = args.stepFree
+          if (['rare', 'occasional', 'frequent'].includes(String(args.guests))) {
+            b.household.guests = args.guests as 'rare' | 'occasional' | 'frequent'
+          }
+          if (['none', 'daily', 'liveIn'].includes(String(args.staff))) {
+            b.household.staff = args.staff as 'none' | 'daily' | 'liveIn'
+          }
+        })
+        executedLabels.push('Household updated')
+        break
+      }
+
+      case 'set_entry': {
+        edit((b) => {
+          const side = String(args.primarySide || '')
+          if (['auto', 'N', 'E', 'S', 'W'].includes(side)) {
+            b.entry.primarySide = side as 'auto' | Direction
+          }
+          const design = String(args.design || '')
+          if (['auto', 'indian-carved', 'wide-pivot', 'framed-portico', 'stone-surround'].includes(design)) {
+            b.entry.design = design as typeof b.entry.design
+          }
+          if (typeof args.mainDoorWidth === 'number' && Number.isFinite(args.mainDoorWidth)) {
+            b.entry.mainDoorWidth = Math.max(1200, Math.min(1800, Math.round(args.mainDoorWidth / 50) * 50))
+          }
+          if (typeof args.ramp === 'boolean') {
+            b.entry.ramp = args.ramp
+          }
+        })
+        executedLabels.push('Entry updated')
+        break
+      }
+
+      case 'set_solar': {
+        edit((b) => {
+          const intention = String(args.intention || '')
+          if (['undecided', 'not-included', 'reserve-space', 'install-now'].includes(intention)) {
+            b.solar.intention = intention as typeof b.solar.intention
+          }
+          if (typeof args.capacityKwp === 'number' && Number.isFinite(args.capacityKwp) && args.capacityKwp > 0) {
+            b.solar.inputs.request = { kind: 'capacity', capacityKwp: Math.min(100, args.capacityKwp) }
+          } else if (typeof args.panelCount === 'number' && Number.isFinite(args.panelCount) && args.panelCount > 0) {
+            b.solar.inputs.request = { kind: 'panel-count', panelCount: Math.max(1, Math.min(200, Math.round(args.panelCount))) }
+          }
+          if (typeof args.monthlyConsumptionKwh === 'number' && Number.isFinite(args.monthlyConsumptionKwh) && args.monthlyConsumptionKwh >= 0) {
+            b.solar.inputs.monthlyConsumptionKwh = Math.min(100000, args.monthlyConsumptionKwh)
+          }
+        })
+        executedLabels.push('Solar updated')
+        break
+      }
+
       case 'advance_brief_step': {
         const dir = String(args.direction || 'next')
         if (ctx.pathname === '/workspace') {
@@ -150,8 +222,10 @@ export function executeCopilotActions(actions: CopilotAction[], ctx: ExecutionCo
             else if (ctx.step > 0) ctx.setBriefStep(ctx.step - 1, 0)
             executedLabels.push('Previous step')
           } else if (dir === 'generate' || ctx.step >= 7) {
+            useStudio.getState().clearExisting()
+            void useStudio.getState().exploreInBackground()
             ctx.navigate('/workspace/directions')
-            executedLabels.push('Opened Directions')
+            executedLabels.push('Generating plans')
           } else {
             if (ctx.step === 2 && ctx.sub === 0) ctx.setBriefStep(2, 1)
             else ctx.setBriefStep(Math.min(7, ctx.step + 1), 0)
