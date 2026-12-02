@@ -75,21 +75,21 @@ const COPILOT_TOOLS = [
   },
   {
     name: 'set_vastu',
-    description: 'Set Vastu preference.',
+    description: 'Set Vastu preference: ignore (no preference), prefer (balanced), or strict.',
     parameters: {
       type: 'OBJECT',
-      properties: { vastu: { type: 'STRING', enum: ['none', 'balanced', 'strict'] } },
+      properties: { vastu: { type: 'STRING', enum: ['ignore', 'prefer', 'strict'] } },
       required: ['vastu'],
     },
   },
   {
     name: 'set_levels',
-    description: 'Set number of storeys (1, 2, or 3) and/or plinth height above ground (1, 2, or 3 m).',
+    description: 'Set number of storeys (1, 2, or 3) and/or floor-to-floor height in metres (2.7 to 4.2).',
     parameters: {
       type: 'OBJECT',
       properties: {
         storeys: { type: 'INTEGER', description: '1, 2, or 3 floors' },
-        plinthM: { type: 'NUMBER', description: 'Plinth height in metres (1, 2, or 3)' },
+        plinthM: { type: 'NUMBER', description: 'Floor-to-floor height in metres (2.7 to 4.2)' },
       },
     },
   },
@@ -280,8 +280,8 @@ export async function handleCopilotRequest(req, res, readJson) {
         `Current route: ${route}\n` +
         `Current question being asked: ${currentQuestion}\n` +
         `Current state: ${JSON.stringify(stateSnapshot)}\n` +
-        `Call the matching tool function(s) to update the user's selections. ` +
-        `When the user answers the current Brief question clearly (like giving a project name, plot size, road side, storeys, rooms, or style), ALSO call advance_brief_step({ direction: "next" }) unless they asked to stay or go back. ` +
+        `Call ALL matching tool function(s) for everything the user specified in their message (project name, plot size, road edges, facing/climate, household/step-free/guests/staff, vastu, storeys, rooms, style, entry, or solar). ` +
+        `Only call advance_brief_step({ direction: "next" }) if the user explicitly says "next", "skip", or "continue", or call advance_brief_step({ direction: "generate" }) when they confirm generating plans on Review. ` +
         `Unit conversions: 1 Guntha = 101.1714 sqm = 1089 sqft; 1 ft = 0.3048 m. If user says "2000 sq ft", convert to guntha (2000/1089 = 1.84). If user says "30 by 40 feet", convert to widthM=9.1, depthM=12.2.`
 
       const userParts = []

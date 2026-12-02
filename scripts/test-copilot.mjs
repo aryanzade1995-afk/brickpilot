@@ -15,6 +15,7 @@ const {
   getQuestionForLocation,
   getWorkspacePrompt,
   pickRandomVariation,
+  resolveNextQuestionIndex,
 } = await import('../src/lib/copilot/questionBank.ts')
 const { executeCopilotActions } = await import('../src/lib/copilot/actionExecutor.ts')
 const { useStudio } = await import('../src/state/studio.ts')
@@ -87,7 +88,26 @@ test('executeCopilotActions updates studio brief and navigates cleanly', () => {
   assert.equal(brief.solar.intention, 'install-now')
   assert.equal(brief.solar.inputs.request.kind, 'capacity')
   assert.equal(brief.style.character, 'modern-box')
-  assert.equal(currentStep, 1)
   assert.equal(navigatedTo, '/workspace/directions')
   assert.ok(labels.length >= 6)
+})
+
+test('resolveNextQuestionIndex handles intra-step and multi-field voice answers', () => {
+  // Starting at project-name (0), answering plot-size jumps past project-name & plot-size -> road-direction (2)
+  const afterMulti = resolveNextQuestionIndex(
+    [{ name: 'set_project_name' }, { name: 'set_plot_size' }],
+    0,
+  )
+  assert.equal(BRIEF_QUESTIONS[afterMulti].id, 'road-direction')
+
+  // Answering road-direction (2) stays on step 1 and moves to facing-climate (3)
+  const afterRoad = resolveNextQuestionIndex([{ name: 'set_road_edges' }], 2)
+  assert.equal(BRIEF_QUESTIONS[afterRoad].id, 'facing-climate')
+
+  // Explicit next advances by 1
+  const afterNext = resolveNextQuestionIndex(
+    [{ name: 'advance_brief_step', args: { direction: 'next' } }],
+    3,
+  )
+  assert.equal(BRIEF_QUESTIONS[afterNext].id, 'family-household')
 })

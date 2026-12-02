@@ -322,3 +322,41 @@ export function getWorkspacePrompt(pathname: string, lastUsed?: string): string 
   ]
   return pickRandomVariation(variants, lastUsed)
 }
+
+const QUESTION_ACTION_MAP: Record<string, string[]> = {
+  'project-name': ['set_project_name'],
+  'plot-size': ['set_plot_size'],
+  'road-direction': ['set_road_edges'],
+  'facing-climate': ['set_facing', 'set_climate'],
+  'family-household': ['set_household'],
+  'lifestyle-vastu': ['set_vastu'],
+  'levels-storeys': ['set_levels'],
+  'rooms-count': ['set_rooms'],
+  'style-character': ['set_style'],
+  'entry-access': ['set_entry'],
+}
+
+/** Advances the 1-by-1 Brief question index deterministically from executed Gemini actions. */
+export function resolveNextQuestionIndex(
+  actions: ReadonlyArray<{ name: string; args?: Record<string, unknown> }>,
+  currentIndex: number,
+): number {
+  const actionNames = new Set(actions.map((a) => a.name))
+  let highestAnswered = -1
+  for (let i = Math.max(0, currentIndex); i < BRIEF_QUESTIONS.length; i++) {
+    const expected = QUESTION_ACTION_MAP[BRIEF_QUESTIONS[i].id]
+    if (expected?.some((name) => actionNames.has(name))) {
+      highestAnswered = i
+    }
+  }
+  if (highestAnswered >= 0) {
+    return Math.min(BRIEF_QUESTIONS.length - 1, highestAnswered + 1)
+  }
+  if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'next')) {
+    return Math.min(BRIEF_QUESTIONS.length - 1, currentIndex + 1)
+  }
+  if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'back')) {
+    return Math.max(0, currentIndex - 1)
+  }
+  return currentIndex
+}

@@ -18,6 +18,7 @@ import {
   getQuestionForLocation,
   getWorkspacePrompt,
   pickRandomVariation,
+  resolveNextQuestionIndex,
 } from '@/lib/copilot/questionBank.ts'
 import { executeCopilotActions, type CopilotAction } from '@/lib/copilot/actionExecutor.ts'
 import { cx } from '@/lib/cx.ts'
@@ -91,6 +92,17 @@ export function VoiceCopilotWidget() {
     const byIndex = BRIEF_QUESTIONS[questionIndex]
     if (byIndex && byIndex.step === step && (byIndex.sub ?? 0) === sub) return byIndex
     return getQuestionForLocation(pathname, step, sub)
+  }, [pathname, step, sub, questionIndex])
+
+  // Keep questionIndex synchronized when user clicks step tabs manually in Brief.tsx
+  useEffect(() => {
+    if (pathname !== '/workspace') return
+    const current = BRIEF_QUESTIONS[questionIndex]
+    if (current && current.step === step && (current.sub ?? 0) === sub) return
+    const matchingIdx = BRIEF_QUESTIONS.findIndex(
+      (q) => q.step === step && (q.sub ?? 0) === sub,
+    )
+    if (matchingIdx >= 0) setQuestionIndex(matchingIdx)
   }, [pathname, step, sub, questionIndex])
 
   const speak = useCallback(
@@ -211,9 +223,19 @@ export function VoiceCopilotWidget() {
             navigate,
           })
           setChips(labels)
-          // Advance questionIndex if staying on Brief
-          if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'next')) {
-            setQuestionIndex((i) => Math.min(BRIEF_QUESTIONS.length - 1, i + 1))
+          // Deterministically advance 1-by-1 questionIndex & sync Brief step/sub
+          if (pathname === '/workspace') {
+            const activeIdx = currentQuestion
+              ? BRIEF_QUESTIONS.findIndex((q) => q.id === currentQuestion.id)
+              : questionIndex
+            const nextIdx = resolveNextQuestionIndex(actions, Math.max(0, activeIdx))
+            if (nextIdx !== activeIdx) {
+              setQuestionIndex(nextIdx)
+              const nextQ = BRIEF_QUESTIONS[nextIdx]
+              if (nextQ && (nextQ.step !== step || (nextQ.sub ?? 0) !== sub)) {
+                setBriefStep(nextQ.step, nextQ.sub ?? 0)
+              }
+            }
           }
         }
         if (data.replyText) speak(data.replyText)

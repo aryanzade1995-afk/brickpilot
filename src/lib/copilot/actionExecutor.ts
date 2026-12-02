@@ -217,6 +217,9 @@ export function executeCopilotActions(actions: CopilotAction[], ctx: ExecutionCo
       case 'advance_brief_step': {
         const dir = String(args.direction || 'next')
         if (ctx.pathname === '/workspace') {
+          const hasFieldEdit = actions.some(
+            (a) => a.name.startsWith('set_') && a.name !== 'set_solar',
+          )
           if (dir === 'back') {
             if (ctx.step === 2 && ctx.sub > 0) ctx.setBriefStep(2, 0)
             else if (ctx.step > 0) ctx.setBriefStep(ctx.step - 1, 0)
@@ -226,7 +229,7 @@ export function executeCopilotActions(actions: CopilotAction[], ctx: ExecutionCo
             void useStudio.getState().exploreInBackground()
             ctx.navigate('/workspace/directions')
             executedLabels.push('Generating plans')
-          } else {
+          } else if (!hasFieldEdit) {
             if (ctx.step === 2 && ctx.sub === 0) ctx.setBriefStep(2, 1)
             else ctx.setBriefStep(Math.min(7, ctx.step + 1), 0)
             executedLabels.push('Next step')
