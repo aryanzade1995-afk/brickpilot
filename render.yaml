@@ -4,20 +4,17 @@
 services:
   - type: web
     name: brickpilot
-    runtime: node
+    runtime: docker
     plan: free
-    # --include=dev because vite / typescript / tailwind are devDependencies
-    buildCommand: npm ci --include=dev && npm run build
-    startCommand: npm start
     healthCheckPath: /api/render/health
     autoDeploy: true
     envVars:
-      - key: NODE_VERSION
-        value: "22"
       # Set these in the Render dashboard (Environment tab) — do not commit keys.
       # Without GEMINI_API_KEY the render step still works, echoing the massing
       # reference. Without the Supabase pair, accounts / saved designs are off.
       - key: BUILDING_PROVIDER
+        value: "gemini"
+      - key: INTERIOR_PROVIDER
         value: "gemini"
       - key: GEMINI_API_KEY
         sync: false
