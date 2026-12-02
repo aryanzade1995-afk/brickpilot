@@ -1,15 +1,31 @@
 # BrickPilot (Formstead) Production Container for Render (Docker)
-# Node.js 24 + Vite SPA + Express/HTTP API + Headless Blender
+# Node.js 24 + Vite SPA + Express/HTTP API + Headless Blender 4.3.2 (EEVEE Next + AgX)
 FROM node:24-bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    blender \
     ca-certificates \
     curl \
+    xz-utils \
     libgl1 \
+    libgl1-mesa-dri \
     libglu1-mesa \
+    libx11-6 \
+    libxext6 \
+    libxfixes3 \
+    libxi6 \
+    libxrender1 \
+    libxxf86vm1 \
+    libxkbcommon0 \
+    libsm6 \
+    libice6 \
     libgomp1 \
     && rm -rf /var/lib/apt/lists/*
+
+# Install Blender 4.3.2 (Debian Bookworm apt only ships Blender 3.4, which lacks BLENDER_EEVEE_NEXT and AgX)
+RUN curl -fsSL https://download.blender.org/release/Blender4.3/blender-4.3.2-linux-x64.tar.xz \
+    | tar -xJ -C /opt \
+    && mv /opt/blender-4.3.2-linux-x64 /opt/blender \
+    && ln -sf /opt/blender/blender /usr/bin/blender
 
 WORKDIR /app
 
@@ -35,6 +51,7 @@ RUN mkdir -p /app/output/villa /app/output/tools
 ENV NODE_ENV=production
 ENV PORT=10000
 ENV BLENDER_BIN=/usr/bin/blender
+ENV LIBGL_ALWAYS_SOFTWARE=1
 EXPOSE 10000
 
 CMD ["npm", "start"]
