@@ -27,23 +27,34 @@ async function runRemoteBlender(remoteBase, args, logPath, timeoutMs, signal, sc
 
   const timeout = AbortSignal.timeout(timeoutMs)
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
-  const url = `${remoteBase.replace(/\/+$/, '')}/render`
-  const res = await fetch(url, {
+  const baseUrl = remoteBase.replace(/\/+$/, '')
+  const callRes = await fetch(`${baseUrl}/gradio_api/call/render_blender`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ inputJson, args, script }),
+    body: JSON.stringify({ data: [JSON.stringify({ inputJson, args, script })] }),
     signal: combined,
   })
-  const text = await res.text()
-  let data
-  try {
-    data = JSON.parse(text)
-  } catch {
-    throw new Error(`Remote Blender returned non-JSON (${res.status}): ${text.slice(0, 200)}`)
+  const callText = await callRes.text()
+  if (!callRes.ok) throw new Error(`Remote Blender submit failed (${callRes.status}): ${callText.slice(0, 200)}`)
+  const { event_id: eventId } = JSON.parse(callText)
+  if (!eventId) throw new Error('Remote Blender did not return event_id')
+
+  const streamRes = await fetch(`${baseUrl}/gradio_api/call/render_blender/${eventId}`, { signal: combined })
+  const sseText = await streamRes.text()
+  if (!streamRes.ok) throw new Error(`Remote Blender stream failed (${streamRes.status}): ${sseText.slice(0, 200)}`)
+
+  let lastEvent = ''
+  let payloadLine = ''
+  for (const line of sseText.split(/\r?\n/)) {
+    if (line.startsWith('event:')) lastEvent = line.slice(6).trim()
+    else if (line.startsWith('data:')) payloadLine = line.slice(5).trim()
   }
-  if (!res.ok || !data.ok) {
+  if (lastEvent === 'error') throw new Error(`Remote Blender job error: ${payloadLine}`)
+  const arr = JSON.parse(payloadLine)
+  const data = JSON.parse(Array.isArray(arr) ? arr[0] : arr)
+  if (!data?.ok) {
     if (data?.log) await writeFile(logPath, String(data.log), 'utf8').catch(() => {})
-    throw new Error(data?.error || `Remote Blender failed (${res.status})`)
+    throw new Error(data?.error || 'Remote Blender failed')
   }
   if (data.stdout) {
     await writeFile(logPath, String(data.stdout), 'utf8').catch(() => {})
