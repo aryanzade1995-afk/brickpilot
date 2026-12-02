@@ -62,12 +62,15 @@ export async function generateVillaVisualizations(reference, {registry, limits=V
   // keep the last reference views (git-ignored output/) so a bad result can be reproduced and tuned offline
   try{const dir=new URL('../output/villa-last-reference/',import.meta.url);mkdirSync(dir,{recursive:true})
     for(const v of views){writeFileSync(new URL(`${v.view}_beauty.png`,dir),Buffer.from(v.beauty,'base64'));writeFileSync(new URL(`${v.view}_edge.png`,dir),Buffer.from(v.edge,'base64'));if(v.depth)writeFileSync(new URL(`${v.view}_depth.png`,dir),Buffer.from(v.depth,'base64'))}}catch{/* diagnostics only */}
-  const primary=process.env.BUILDING_PROVIDER==='gemini' ? gemini : geminiWeb
+  const primary =
+    process.env.BUILDING_PROVIDER === 'gemini' || (!process.env.BUILDING_PROVIDER && process.env.GEMINI_API_KEY)
+      ? gemini
+      : geminiWeb
   const providers=registry??{gemini:primary,comfyui}
   // local SDXL first: it is the only engine held to the model's own edges and depth, so it is the one that keeps the villa
-  // exactly as built. Gemini Web (which redraws from a description) is the fallback; VILLA_ENGINE=gemini-web puts it first.
+  // exactly as built. Gemini (API or Web) is the fallback; VILLA_ENGINE=gemini-web puts it first.
   const order=[['comfyui',limits.comfyTimeoutMs],['gemini',limits.geminiTimeoutMs]]
-  if((process.env.VILLA_ENGINE||'').toLowerCase()==='gemini-web')order.reverse()
+  if(['gemini-web','gemini'].includes((process.env.VILLA_ENGINE||'').toLowerCase()))order.reverse()
   for(const [name,timeout] of order) {
     signal?.throwIfAborted()
     const controller=new AbortController(), timer=setTimeout(()=>controller.abort(new Error('Visualization timed out')),timeout)

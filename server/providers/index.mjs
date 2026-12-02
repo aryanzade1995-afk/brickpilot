@@ -11,8 +11,9 @@ const REGISTRY = { 'gemini-web': geminiWeb, comfyui, gemini, mock }
 export const geminiFirst = () => (process.env.IMAGE_ENGINE || '').toLowerCase() === 'gemini-web'
 
 export function providerName() {
-  const name = (process.env.INTERIOR_PROVIDER || 'comfyui').toLowerCase()
-  return REGISTRY[name] ? name : 'comfyui'
+  const fallback = process.env.GEMINI_API_KEY ? 'gemini' : 'comfyui'
+  const name = (process.env.INTERIOR_PROVIDER || fallback).toLowerCase()
+  return REGISTRY[name] ? name : fallback
 }
 
 export async function resolveProvider() {
@@ -23,9 +24,16 @@ export async function resolveProvider() {
     return { configuredId, activeId: configuredId, reachable: !!health.reachable,
       note: health.note || '', provider: chosen, usingMock: configuredId === 'mock' }
 
-  const other = configuredId === 'comfyui' ? geminiWeb : comfyui
-  const otherId = configuredId === 'comfyui' ? 'gemini-web' : 'comfyui'
-  if (configuredId !== 'mock') {
+  const fallbacks =
+    configuredId === 'gemini-web'
+      ? ['comfyui']
+      : configuredId === 'gemini'
+        ? ['comfyui', 'gemini-web']
+        : process.env.GEMINI_API_KEY
+          ? ['gemini', 'gemini-web']
+          : ['gemini-web']
+  for (const otherId of fallbacks) {
+    const other = REGISTRY[otherId]
     const fallback = await other.healthy().catch(() => ({ reachable: false, note: 'health check failed' }))
     if (fallback.reachable)
       return { configuredId, activeId: otherId, reachable: true,
@@ -33,7 +41,7 @@ export async function resolveProvider() {
         provider: other, usingMock: false }
   }
   return { configuredId, activeId: 'unavailable', reachable: false,
-    note: `${configuredId} unavailable (${health.note || 'offline'}); ${otherId} also unavailable.`,
+    note: `${configuredId} unavailable (${health.note || 'offline'}); ${fallbacks[0]} also unavailable.`,
     provider: null, usingMock: false }
 }
 
@@ -45,9 +53,12 @@ export async function generateInteriorWithFallback(job, onFallback) {
     return await selected.provider.generateInterior(job)
   } catch (error) {
     if (selected.activeId === 'mock') throw error
-    const other = selected.activeId === 'comfyui' ? geminiWeb : comfyui
-    const otherId = selected.activeId === 'comfyui' ? 'gemini-web' : 'comfyui'
-    if (selected.activeId !== 'comfyui' && selected.activeId !== 'gemini-web') throw error
+    const otherId =
+      selected.activeId === 'comfyui'
+        ? (process.env.GEMINI_API_KEY ? 'gemini' : 'gemini-web')
+        : 'comfyui'
+    const other = REGISTRY[otherId]
+    if (!['comfyui', 'gemini-web', 'gemini'].includes(selected.activeId)) throw error
     const health = await other.healthy().catch(() => ({ reachable: false }))
     if (!health.reachable)
       throw new Error(`${selected.activeId} failed: ${String(error?.message || error)}. ${otherId} is unavailable.`)
@@ -61,6 +72,7 @@ export async function generateBuildingWithFallback(job, registry = REGISTRY) {
   const attempts = []
   for (const activeId of geminiFirst() ? ['gemini-web','gemini','comfyui','mock'] : ['gemini','comfyui','gemini-web','mock']) {
     const provider = registry[activeId]
+    if (!provider) continue
     try {
       const health = await provider.healthy()
       if (!health.reachable) throw new Error(health.note || 'offline')

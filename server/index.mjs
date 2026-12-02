@@ -257,6 +257,6 @@ const server = createServer(async (req, res) => {
 server.listen(PORT, () => {
   console.log(
     `[formstead] http://localhost:${PORT}  static=${SERVE_STATIC ? 'dist' : 'off'}  ` +
-      `render=gemini-web/comfyui/mock  interior=blender-360`,
+      `render=${process.env.GEMINI_API_KEY ? 'gemini/comfyui/mock' : 'gemini-web/comfyui/mock'}  interior=${process.env.GEMINI_API_KEY ? 'gemini/blender-360' : 'blender-360'}`,
   )
 })

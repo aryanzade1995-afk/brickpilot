@@ -28,6 +28,7 @@ export async function generateInterior({ beauty, positive, onProgress }) {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       contents: [{ parts: [{ text: prompt }, { inlineData: { mimeType: 'image/png', data: beauty } }] }],
+      generationConfig: { responseModalities: ['IMAGE', 'TEXT'] },
     }),
   })
   onProgress?.(80, 'decoding')
@@ -39,6 +40,40 @@ export async function generateInterior({ beauty, positive, onProgress }) {
     imageBase64: part.inlineData.data,
     mimeType: part.inlineData.mimeType || 'image/png',
     meta: { provider: 'gemini' },
+  }
+}
+
+export async function generateBuilding({ beauty, edge, positive, inspiration, params = {} }) {
+  const key = KEY()
+  if (!key) throw new Error('GEMINI_API_KEY not configured')
+  const parts = [
+    {
+      text:
+        `${positive}\n\nRender a photorealistic architectural photograph of this exact building from the supplied 3D massing view. ` +
+        'Preserve the exact roofline, storey heights, window and door openings, and massing proportions.',
+    },
+    { inlineData: { mimeType: 'image/png', data: beauty } },
+  ]
+  if (edge) parts.push({ inlineData: { mimeType: 'image/png', data: edge } })
+  if (inspiration?.data) {
+    parts.push({ inlineData: { mimeType: inspiration.mimeType || 'image/jpeg', data: inspiration.data } })
+  }
+  const r = await fetch(ENDPOINT(key), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts }],
+      generationConfig: { responseModalities: ['IMAGE', 'TEXT'] },
+    }),
+  })
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(j?.error?.message || `gemini building error (${r.status})`)
+  const part = j?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData)
+  if (!part) throw new Error('no image in gemini building response')
+  return {
+    imageBase64: part.inlineData.data,
+    mimeType: part.inlineData.mimeType || 'image/png',
+    meta: { provider: 'gemini', ...(params?.seed !== undefined ? { seed: params.seed } : {}) },
   }
 }
 
