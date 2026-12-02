@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, createWriteStream } from 'node:fs'
+import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { availableParallelism } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -15,7 +16,51 @@ export function blenderExecutable() {
 /** CPU threads for one Blender process: VILLA_BLENDER_THREADS, else every core */
 export const blenderThreads = () => process.env.VILLA_BLENDER_THREADS || String(availableParallelism())
 
+async function runRemoteBlender(remoteBase, args, logPath, timeoutMs, signal, script, onOutput) {
+  const idxIn = args.indexOf('--input')
+  const idxOut = args.indexOf('--out-dir')
+  const inputPath = idxIn >= 0 ? args[idxIn + 1] : null
+  const outDir = idxOut >= 0 ? args[idxOut + 1] : null
+  if (!inputPath || !outDir) throw new Error('Remote Blender requires --input and --out-dir')
+  const inputJson = JSON.parse(await readFile(inputPath, 'utf8'))
+  await mkdir(outDir, { recursive: true })
+
+  const timeout = AbortSignal.timeout(timeoutMs)
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
+  const url = `${remoteBase.replace(/\/+$/, '')}/render`
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ inputJson, args, script }),
+    signal: combined,
+  })
+  const text = await res.text()
+  let data
+  try {
+    data = JSON.parse(text)
+  } catch {
+    throw new Error(`Remote Blender returned non-JSON (${res.status}): ${text.slice(0, 200)}`)
+  }
+  if (!res.ok || !data.ok) {
+    if (data?.log) await writeFile(logPath, String(data.log), 'utf8').catch(() => {})
+    throw new Error(data?.error || `Remote Blender failed (${res.status})`)
+  }
+  if (data.stdout) {
+    await writeFile(logPath, String(data.stdout), 'utf8').catch(() => {})
+    if (onOutput) onOutput(String(data.stdout))
+  }
+  for (const [name, b64] of Object.entries(data.files || {})) {
+    const safeName = name.replace(/[\\/]/g, '')
+    if (!safeName) continue
+    await writeFile(resolve(outDir, safeName), Buffer.from(String(b64), 'base64'))
+  }
+}
+
 export function runBlender(args, logPath, timeoutMs = 90 * 60 * 1000, threads = blenderThreads(), signal = undefined, script = 'blender/generator.py', onOutput = undefined, runtime = {}) {
+  const remoteBase = (process.env.BLENDER_REMOTE_URL || '').trim()
+  if (remoteBase) {
+    return runRemoteBlender(remoteBase, args, logPath, timeoutMs, signal, script, onOutput)
+  }
   return new Promise((accept, reject) => {
     const log = createWriteStream(logPath, { flags: 'a' })
     const child = spawn(blenderExecutable(), ['-b', '--factory-startup', '--threads', String(threads), ...(runtime.fallback ? ['--gpu-backend','opengl'] : []),

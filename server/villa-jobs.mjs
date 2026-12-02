@@ -96,6 +96,11 @@ export async function handleVillaRequest(req, res, readJson) {
       return true
     }
     if (req.method === 'GET' && path === '/api/villas/health') {
+      const remoteBase = (process.env.BLENDER_REMOTE_URL || '').trim()
+      if (remoteBase) {
+        json(res, 200, { available: true, note: 'Remote Blender worker (Hugging Face)' })
+        return true
+      }
       const supported = Number(process.versions.node.split('.')[0]) >= 24
       const executable = blenderExecutable()
       // a file, not a folder: the project's own blender/ scripts directory must
