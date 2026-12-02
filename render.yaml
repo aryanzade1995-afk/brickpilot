@@ -17,9 +17,13 @@ services:
       # Set these in the Render dashboard (Environment tab) — do not commit keys.
       # Without GEMINI_API_KEY the render step still works, echoing the massing
       # reference. Without the Supabase pair, accounts / saved designs are off.
+      - key: BUILDING_PROVIDER
+        value: "gemini"
       - key: GEMINI_API_KEY
         sync: false
       - key: VITE_SUPABASE_URL
         sync: false
       - key: VITE_SUPABASE_ANON_KEY
+        sync: false
+      - key: COST_RESEARCH_ALLOWED_ORIGINS
         sync: false
