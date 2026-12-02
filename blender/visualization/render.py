@@ -52,7 +52,7 @@ def configure_render(options, seed):
     device = cycles_device(scene) if config['engine'] == 'CYCLES' else 'EEVEE'
     if hasattr(scene, "eevee"):
         scene.eevee.taa_render_samples = config["samples"]
-        scene.eevee.use_raytracing = True
+        scene.eevee.use_raytracing = os.environ.get('VILLA_DISABLE_EEVEE_RAYTRACING') != '1'
         if hasattr(scene.eevee, "use_fast_gi"):
             scene.eevee.use_fast_gi = True
     scene["visualization_engine"] = config["engine"]

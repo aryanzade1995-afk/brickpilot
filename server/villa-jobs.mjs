@@ -13,7 +13,8 @@ import { handleCadExport } from './villa-cad.mjs'
 
 const ROOT = resolve(PROJECT_ROOT, 'output/villa-jobs')
 const jobs = new Map(), imageRequests = new Map()
-const queue = createRenderQueue(execute, Math.min(4,Math.max(1,Math.floor(availableParallelism()/2))))
+const concurrency = Math.max(1, Number(process.env.VILLA_RENDER_CONCURRENCY) || Math.min(4, Math.max(1, Math.floor(availableParallelism() / 2))))
+const queue = createRenderQueue(execute, concurrency)
 const UUID = /^[a-f0-9-]{36}$/
 const json = (res, code, value) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(value)) }
 const publicJob = (job) => {

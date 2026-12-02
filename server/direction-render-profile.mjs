@@ -2,8 +2,11 @@ import {statSync,openSync,readSync,closeSync} from 'node:fs'
 import {resolve} from 'node:path'
 /** Card-only render settings; full/final villa requests keep their own quality. */
 export function directionRenderOptions(request){
- return request.directionPreview===true&&request.exact===true&&request.quality==='preview'
-  ? ['--samples','16','--resolution','960x720']:[]
+ if(!(request.directionPreview===true&&request.exact===true&&request.quality==='preview'))return []
+ const samples=process.env.VILLA_PREVIEW_SAMPLES||'16'
+ const resolution=process.env.VILLA_PREVIEW_RESOLUTION||'960x720'
+ const engine=process.env.VILLA_HEADLESS_ENGINE?['--engine',process.env.VILLA_HEADLESS_ENGINE]:[]
+ return ['--samples',samples,'--resolution',resolution,...engine]
 }
 
 export function readyHero(job){
