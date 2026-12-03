@@ -1,4 +1,5 @@
 import base64
+import gzip
 import json
 import os
 import shutil
@@ -6,7 +7,7 @@ import subprocess
 import tempfile
 import threading
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import gradio as gr
 import spaces
@@ -18,6 +19,10 @@ BLENDER_URL = "https://download.blender.org/release/Blender4.3/blender-4.3.2-lin
 
 install_lock = threading.Lock()
 render_lock = threading.Lock()
+
+
+def _basename(raw: str) -> str:
+    return PurePosixPath(str(raw).replace("\\", "/")).name
 
 
 def ensure_blender() -> Path:
@@ -52,7 +57,7 @@ def rewrite_args(args: list[str], input_path: Path, out_dir: Path, files_dir: Pa
             rewritten.extend([token, str(input_path)])
             skip_next = True
         elif token == "--source" and i + 1 < len(args):
-            source_name = Path(args[i + 1]).name
+            source_name = _basename(args[i + 1])
             rewritten.extend(["--source", str(files_dir / source_name)])
             skip_next = True
         elif token in ("--out-dir", "--output") and i + 1 < len(args):
@@ -60,8 +65,9 @@ def rewrite_args(args: list[str], input_path: Path, out_dir: Path, files_dir: Pa
             skip_next = True
         elif token == "--out" and i + 1 < len(args):
             raw_out = args[i + 1]
-            if Path(raw_out).suffix.lower() in (".webp", ".png", ".jpg", ".jpeg", ".glb"):
-                explicit_out_file = out_dir / Path(raw_out).name
+            out_name = _basename(raw_out)
+            if Path(out_name).suffix.lower() in (".webp", ".png", ".jpg", ".jpeg", ".glb"):
+                explicit_out_file = out_dir / out_name
                 rewritten.extend(["--out", str(explicit_out_file)])
             else:
                 rewritten.extend(["--out", str(out_dir)])
@@ -76,6 +82,7 @@ def render_blender(payload_json: str) -> str:
         body = json.loads(payload_json)
         input_json = body.get("inputJson")
         input_files = body.get("inputFiles") or {}
+        input_files_gz = body.get("inputFilesGz") or {}
         args = body.get("args") or []
         script_rel = str(body.get("script") or "blender/generator.py")
 
@@ -93,15 +100,24 @@ def render_blender(payload_json: str) -> str:
                 tmp_path = Path(tmp)
                 files_dir = tmp_path / "files"
                 files_dir.mkdir(parents=True, exist_ok=True)
+                normalized_files: set[str] = set()
                 for fname, b64 in input_files.items():
-                    safe = Path(str(fname)).name
+                    safe = _basename(fname)
                     if safe:
                         (files_dir / safe).write_bytes(base64.b64decode(str(b64)))
+                        normalized_files.add(safe)
+                for fname, b64 in input_files_gz.items():
+                    safe = _basename(fname)
+                    if safe:
+                        (files_dir / safe).write_bytes(gzip.decompress(base64.b64decode(str(b64))))
+                        normalized_files.add(safe)
 
                 # Remap relative helper paths inside replay/appearance JSON if uploaded in inputFiles
                 for key in ("baseBlend", "baseManifest", "payloadPath", "structurePath", "sourcePath"):
-                    if key in input_json and Path(str(input_json[key])).name in input_files:
-                        input_json[key] = str(files_dir / Path(str(input_json[key])).name)
+                    if key in input_json:
+                        helper_name = _basename(input_json[key])
+                        if helper_name in normalized_files:
+                            input_json[key] = str(files_dir / helper_name)
 
                 # Remap local public/ texture paths inside any input JSON (walkthrough appearance, interior finishes, etc.)
                 def _remap_public(obj):
@@ -110,7 +126,7 @@ def render_blender(payload_json: str) -> str:
                             if isinstance(v, str) and (k == "image" or "public" in v.replace("\\", "/")):
                                 norm = v.replace("\\", "/")
                                 idx = norm.rfind("/public/")
-                                rel = norm[idx + 1:] if idx >= 0 else (norm.lstrip("/") if norm.startswith("/public/") else "")
+                                rel = norm[idx + 1:] if idx >= 0 else (norm.lstrip("/") if norm.startswith("/public/") else f"public/{norm.lstrip('/')}")
                                 if rel:
                                     cand = APP_DIR / rel
                                     if cand.is_file():
@@ -169,11 +185,18 @@ def render_blender(payload_json: str) -> str:
                     )
 
                 files_b64: dict[str, str] = {}
+                files_gz_b64: dict[str, str] = {}
                 for item in out_dir.iterdir():
                     if item.is_file():
-                        files_b64[item.name] = base64.b64encode(item.read_bytes()).decode("ascii")
+                        raw_bytes = item.read_bytes()
+                        if len(raw_bytes) > 65536:
+                            gz_bytes = gzip.compress(raw_bytes, compresslevel=6)
+                            if len(gz_bytes) < len(raw_bytes) * 0.9:
+                                files_gz_b64[item.name] = base64.b64encode(gz_bytes).decode("ascii")
+                                continue
+                        files_b64[item.name] = base64.b64encode(raw_bytes).decode("ascii")
 
-                return json.dumps({"ok": True, "files": files_b64, "stdout": log_text[-4000:]})
+                return json.dumps({"ok": True, "files": files_b64, "filesGz": files_gz_b64, "stdout": log_text[-4000:]})
     except Exception as exc:
         return json.dumps({"ok": False, "error": f"Worker exception: {exc}"})
 

@@ -4,6 +4,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { availableParallelism } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { gzipSync, gunzipSync } from 'node:zlib'
 
 const DEFAULT_REMOTE_BLENDER = 'https://dhruvplayz-brickpilot-blender.hf.space'
 
@@ -49,9 +50,19 @@ async function runRemoteBlender(remoteBase, args, logPath, timeoutMs, signal, sc
   const outDir = isOutFile ? dirname(outTarget) : outTarget
   const inputJson = inputPath ? JSON.parse(await readFile(inputPath, 'utf8')) : {}
   const inputFiles = {}
+  const inputFilesGz = {}
   const attachFile = async (p) => {
     if (!p || !existsSync(p)) return
-    inputFiles[p.split(/[\\/]/).pop()] = (await readFile(p)).toString('base64')
+    const name = p.split(/[\\/]/).pop()
+    const raw = await readFile(p)
+    if (raw.length > 65536) {
+      const gz = gzipSync(raw, { level: 6 })
+      if (gz.length < raw.length * 0.9) {
+        inputFilesGz[name] = gz.toString('base64')
+        return
+      }
+    }
+    inputFiles[name] = raw.toString('base64')
   }
   await attachFile(sourcePath)
   for (const k of ['baseBlend', 'baseManifest', 'payloadPath', 'structurePath', 'sourcePath']) {
@@ -106,7 +117,7 @@ async function runRemoteBlender(remoteBase, args, logPath, timeoutMs, signal, sc
   const callRes = await fetch(`${baseUrl}/gradio_api/call/render_blender`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ data: [JSON.stringify({ inputJson, ...(Object.keys(inputFiles).length ? { inputFiles } : {}), args: cleanArgs, script })] }),
+    body: JSON.stringify({ data: [JSON.stringify({ inputJson, ...(Object.keys(inputFiles).length ? { inputFiles } : {}), ...(Object.keys(inputFilesGz).length ? { inputFilesGz } : {}), args: cleanArgs, script })] }),
     signal: combined,
   })
   const callText = await callRes.text()
@@ -135,12 +146,17 @@ async function runRemoteBlender(remoteBase, args, logPath, timeoutMs, signal, sc
     await writeFile(logPath, String(data.stdout), 'utf8').catch(() => {})
     if (onOutput) onOutput(String(data.stdout))
   }
-  for (const [name, b64] of Object.entries(data.files || {})) {
-    const safeName = name.replace(/[\\/]/g, '')
-    if (!safeName) continue
-    const dest = isOutFile ? outTarget : resolve(outDir, safeName)
-    await writeFile(dest, Buffer.from(String(b64), 'base64'))
+  const writeReturned = async (entries, decompress) => {
+    for (const [name, b64] of entries) {
+      const safeName = name.replace(/[\\/]/g, '')
+      if (!safeName) continue
+      const dest = isOutFile ? outTarget : resolve(outDir, safeName)
+      const buf = Buffer.from(String(b64), 'base64')
+      await writeFile(dest, decompress ? gunzipSync(buf) : buf)
+    }
   }
+  await writeReturned(Object.entries(data.files || {}), false)
+  await writeReturned(Object.entries(data.filesGz || {}), true)
 }
 
 export function runBlender(args, logPath, timeoutMs = 90 * 60 * 1000, threads = blenderThreads(), signal = undefined, script = 'blender/generator.py', onOutput = undefined, runtime = {}) {

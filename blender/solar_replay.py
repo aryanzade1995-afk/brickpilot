@@ -160,7 +160,7 @@ def main(argv):
     options['render'].update(PRESETS[replay['quality']])
     options['render']['quality'] = replay['quality']
     configure_render(options, replay['accepted']['seed'])
-    bpy.ops.wm.save_as_mainfile(filepath=str(out / f'{args.name}.blend'))
+    bpy.ops.wm.save_as_mainfile(filepath=str(out / f'{args.name}.blend'), compress=True)
     export_glb(out / f'{args.name}.glb')
     if not args.export_only:
         for name, suffix in [('HeroPerspectiveCamera', 'hero'), ('FrontCamera', 'front'), ('AerialCamera', 'aerial')]:

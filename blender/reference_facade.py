@@ -69,7 +69,7 @@ def run(data,out):
     bpy.context.scene.world.color=(.8,.8,.8)
     blend=out/'facade.blend';glb=out/'facade.glb'
     bpy.context.scene['reference_signature']=geometry['signature'];bpy.context.scene['reference_scope']='plan-preserving facade' if include_base else 'reference-led exterior study; room planning unresolved'
-    bpy.ops.wm.save_as_mainfile(filepath=str(blend));export_glb(glb)
+    bpy.ops.wm.save_as_mainfile(filepath=str(blend), compress=True);export_glb(glb)
     bpy.context.scene.render.filepath=str(out/'facade.png');bpy.ops.render.render(write_still=True)
     count=sum(1 for o in bpy.context.scene.objects if o.type=='MESH')
     (out/'facade.json').write_text(json.dumps({'version':1,'identity':data['identity'],'signature':geometry['signature'],'sourcePlanId':geometry['sourcePlanId'],'sourceAccepted':bool(data.get('sourcePath')),'scope':'building-plus-reference' if include_base else 'reference-led-study','meshCount':count,'referenceMeshCount':len(exported),'parts':exported,'qualifications':geometry['qualifications'],'issues':geometry['issues']}),encoding='utf8')

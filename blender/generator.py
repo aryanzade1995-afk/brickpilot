@@ -267,7 +267,7 @@ def refresh_facade(payload, base, name, blend, glb):
     manifest.update(blend=str(blend), glb=str(glb), inputDigest=payload_digest(payload),
                     objects={key: len(value.objects) for key, value in collections.items()},
                     realizedGeometry=measure_shape(payload), reusedFacadeBase=True)
-    bpy.ops.wm.save_as_mainfile(filepath=str(blend))
+    bpy.ops.wm.save_as_mainfile(filepath=str(blend), compress=True)
     return scene, manifest
 
 
@@ -349,7 +349,7 @@ def main(argv):
         # seeds including uint32 retries; retain the exact value as a string here.
         bpy.context.scene["architectural_seed"] = str(payload["villaDesignDNA"]["seed"])
         if not args.direction_image:
-            bpy.ops.wm.save_as_mainfile(filepath=str(blend))
+            bpy.ops.wm.save_as_mainfile(filepath=str(blend), compress=True)
     if args.direction_image:
         bpy.context.scene.camera = bpy.data.objects['HeroPerspectiveCamera']
         bpy.context.scene.render.filepath = str(out_dir / f'{args.name}_hero.png')

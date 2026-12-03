@@ -24,14 +24,16 @@ function canonical(value) {
 }
 /** product images are public files: give Blender their path on disk, only for files that exist inside public/ */
 const PUBLIC=resolve(PROJECT_ROOT,'public')
+function resolvePublicImage(image) {
+  const resolved=resolve(image)
+  const file=resolved.startsWith(PUBLIC+sep)?resolved:(image.startsWith('/')?resolve(PUBLIC,'.'+decodeURIComponent(image)):resolved)
+  if(!file.startsWith(PUBLIC+sep)||!existsSync(file)) throw new Error('The selected product image is unavailable. Restore its catalogue photo and retry.')
+  return file
+}
 export function withFiles(value) {
   if(Array.isArray(value)) return value.map(withFiles)
   if(value && typeof value==='object') return Object.fromEntries(Object.entries(value).map(([k,v])=>{
-    if(k==='image' && typeof v==='string') {
-      const file=v.startsWith('/')?resolve(PUBLIC,'.'+decodeURIComponent(v)):resolve(v)
-      if(!file.startsWith(PUBLIC+sep)||!existsSync(file)) throw new Error('The selected product image is unavailable. Restore its catalogue photo and retry.')
-      return [k,file]
-    }
+    if(k==='image' && typeof v==='string') return [k,resolvePublicImage(v)]
     return [k,withFiles(v)]
   }))
   return value
@@ -45,8 +47,7 @@ export function previewKey(scene) {
   const scan=v=>{if(Array.isArray(v))v.forEach(scan);else if(v&&typeof v==='object')for(const [k,x] of Object.entries(v)){if(k==='image'&&typeof x==='string')images.add(x);else scan(x)}}
   scan(scene)
   for(const image of [...images].sort()) {
-    const file=image.startsWith('/')?resolve(PUBLIC,'.'+decodeURIComponent(image)):resolve(image)
-    if(!file.startsWith(PUBLIC+sep)||!existsSync(file))throw new Error('The selected product image is unavailable. Restore its catalogue photo and retry.')
+    const file=resolvePublicImage(image)
     hash.update(image);hash.update(readFileSync(file))
   }
   return hash.update(JSON.stringify(canonical(scene))).digest('hex')
