@@ -4,23 +4,41 @@
 
 const KEY = () => process.env.GEMINI_API_KEY || ''
 const MODEL = () => process.env.COPILOT_MODEL || 'gemini-3.5-flash-lite'
-const TTS_MODEL = () => process.env.COPILOT_TTS_MODEL || 'gemini-3.8-flash-lite-tts'
+const TTS_MODEL = () => process.env.COPILOT_TTS_MODEL || 'gemini-2.5-flash-preview-tts'
 const ENDPOINT = (key, model = MODEL()) =>
   `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`
 
 export const COPILOT_EMOTIONS = ['excited', 'teasing', 'dramatic', 'thinking', 'warm', 'confused']
 
 const TTS_VOICE_BY_CHARACTER = {
-  momo: 'Aoede',
+  momo: 'Leda',
 }
 
 const TTS_EMOTION_CUE = {
-  excited: 'Say enthusiastically with bright, sparkly, bubbly anime best-friend energy',
-  teasing: 'Say playfully with a cheeky, friendly teasing anime chuckle',
-  dramatic: 'Say with lighthearted exaggerated comic anime shock and peppy flair',
-  thinking: 'Say gently with curious, pondering anime wonder',
-  warm: 'Say warmly and happily with bright encouraging studio energy',
-  confused: 'Say softly with cute puzzled anime curiosity',
+  excited: 'Speak softly and sweetly like a cheerful teenage anime girl with bright happy excitement',
+  teasing: 'Speak in a light, playful, gently giggling teenage anime girl voice',
+  dramatic: 'Speak like a cute, surprised teenage anime girl with soft comic gasp energy',
+  thinking: 'Speak softly and gently like a curious teenage anime girl thinking aloud',
+  warm: 'Speak warmly, sweetly, and gently like a kind teenage anime studio buddy',
+  confused: 'Speak softly and innocently like a puzzled teenage anime girl asking nicely',
+}
+
+function pcmToWavBase64(pcmBase64, sampleRate = 24000) {
+  const pcm = Buffer.from(pcmBase64, 'base64')
+  const hdr = Buffer.alloc(44)
+  hdr.write('RIFF', 0)
+  hdr.writeUInt32LE(36 + pcm.length, 4)
+  hdr.write('WAVEfmt ', 8)
+  hdr.writeUInt32LE(16, 16)
+  hdr.writeUInt16LE(1, 20)
+  hdr.writeUInt16LE(1, 22)
+  hdr.writeUInt32LE(sampleRate, 24)
+  hdr.writeUInt32LE(sampleRate * 2, 28)
+  hdr.writeUInt16LE(2, 32)
+  hdr.writeUInt16LE(16, 34)
+  hdr.write('data', 36)
+  hdr.writeUInt32LE(pcm.length, 40)
+  return Buffer.concat([hdr, pcm]).toString('base64')
 }
 
 const ttsCache = new Map()
@@ -342,20 +360,41 @@ export async function handleCopilotRequest(req, res, readJson) {
         return send(200, { ok: true, cached: true, ...ttsCache.get(cacheKey) })
       }
       const cue = TTS_EMOTION_CUE[safeEmotion] || TTS_EMOTION_CUE.warm
-      const out = await callGemini(
-        {
-          contents: [{ parts: [{ text: `${cue} (${LANG_NAME[language] || 'English'}): ${cleanText}` }] }],
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } },
+      const primaryModel = TTS_MODEL()
+      const callTts = async (model, promptText) => {
+        const out = await callGemini(
+          {
+            contents: [{ parts: [{ text: promptText }] }],
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } },
+            },
           },
-        },
-        TTS_MODEL(),
-        14000,
-      )
-      const audio = out?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data)?.inlineData
-      if (!audio?.data) throw new Error('Gemini TTS returned no audio.')
-      const payload = { audioBase64: audio.data, mimeType: audio.mimeType || 'audio/wav' }
+          model,
+          14000,
+        )
+        const audio = out?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data)?.inlineData
+        if (!audio?.data) throw new Error('Gemini TTS returned no audio.')
+        const rawMime = String(audio.mimeType || 'audio/wav')
+        if (rawMime.includes('L16') || rawMime.includes('pcm')) {
+          const rateMatch = /rate=(\d+)/i.exec(rawMime)
+          const rate = rateMatch ? Number(rateMatch[1]) : 24000
+          return { audioBase64: pcmToWavBase64(audio.data, rate), mimeType: 'audio/wav' }
+        }
+        return { audioBase64: audio.data, mimeType: rawMime }
+      }
+
+      let payload
+      try {
+        const directedPrompt = primaryModel.includes('3.8')
+          ? cleanText
+          : `${cue}: ${cleanText}`
+        payload = await callTts(primaryModel, directedPrompt)
+      } catch (primaryErr) {
+        if (primaryModel === 'gemini-3.8-flash-lite-tts') throw primaryErr
+        // 3.8 fallback reads verbatim, so pass ONLY cleanText with zero stage cue!
+        payload = await callTts('gemini-3.8-flash-lite-tts', cleanText)
+      }
       if (ttsCache.size >= 50) {
         const oldest = ttsCache.keys().next().value
         ttsCache.delete(oldest)

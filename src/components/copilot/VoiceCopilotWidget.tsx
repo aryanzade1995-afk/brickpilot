@@ -231,6 +231,19 @@ export function VoiceCopilotWidget() {
       const playAudioDataUrl = (dataUrl: string) => {
         if (mySeq !== speechSeqRef.current) return
         const audio = new Audio(dataUrl)
+        // Lightly lift voice pitch/cadence so Momo sounds soft & teenage rather than adult-heavy
+        const rateByEmotion: Record<CopilotEmotion, number> = {
+          excited: 1.11,
+          teasing: 1.08,
+          dramatic: 1.13,
+          thinking: 1.03,
+          warm: 1.06,
+          confused: 1.07,
+        }
+        const el = audio as HTMLAudioElement & { preservesPitch?: boolean; webkitPreservesPitch?: boolean }
+        el.preservesPitch = false
+        el.webkitPreservesPitch = false
+        audio.playbackRate = rateByEmotion[targetEmotion] ?? 1.07
         audioRef.current = audio
         audio.onended = () => {
           if (mySeq === speechSeqRef.current) setSpeaking(false)
