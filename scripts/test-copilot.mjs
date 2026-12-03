@@ -21,10 +21,11 @@ const {
 } = await import('../src/lib/copilot/questionBank.ts')
 const { executeCopilotActions } = await import('../src/lib/copilot/actionExecutor.ts')
 const {
-  MEERA_POSE_SRC,
+  CHARACTERS,
   pickPreferredFemaleVoice,
-  resolveMeeraPose,
+  resolveCompanionState,
 } = await import('../src/lib/copilot/persona.ts')
+const { extractEmotion } = await import('../server/copilot.mjs')
 const { useStudio } = await import('../src/state/studio.ts')
 
 test('pickRandomVariation never repeats the immediately previous prompt', () => {
@@ -119,17 +120,19 @@ test('resolveNextQuestionIndex handles intra-step and multi-field voice answers'
   assert.equal(BRIEF_QUESTIONS[afterNext].id, 'family-household')
 })
 
-test('Meera static poses resolve deterministically, files exist on disk, and soft female voice is chosen', () => {
-  assert.equal(resolveMeeraPose({ listening: true, busy: true, speaking: true, justConfirmed: true }), 'listening')
-  assert.equal(resolveMeeraPose({ listening: false, busy: true, speaking: true, justConfirmed: true }), 'thinking')
-  assert.equal(resolveMeeraPose({ listening: false, busy: false, speaking: true, justConfirmed: true }), 'speaking')
-  assert.equal(resolveMeeraPose({ listening: false, busy: false, speaking: false, justConfirmed: true }), 'smile')
-  assert.equal(resolveMeeraPose({ listening: false, busy: false, speaking: false, justConfirmed: false }), 'standing')
+test('Momo companion states resolve deterministically, sprite asset exists, emotions parse, and female voice picks properly', () => {
+  assert.equal(resolveCompanionState({ listening: true, busy: true, speaking: true, emotion: 'excited', justConfirmed: true }), 'listening')
+  assert.equal(resolveCompanionState({ listening: false, busy: true, speaking: true, emotion: 'excited', justConfirmed: true }), 'thinking')
+  assert.equal(resolveCompanionState({ listening: false, busy: false, speaking: true, emotion: 'dramatic', justConfirmed: false }), 'dramatic')
+  assert.equal(resolveCompanionState({ listening: false, busy: false, speaking: false, emotion: 'teasing', justConfirmed: true }), 'teasing')
+  assert.equal(resolveCompanionState({ listening: false, busy: false, speaking: false, emotion: 'excited', justConfirmed: false }), 'standing')
 
-  for (const src of Object.values(MEERA_POSE_SRC)) {
-    const file = resolve('public', src.slice(1))
-    assert.ok(existsSync(file), `missing sprite asset ${file}`)
-  }
+  const file = resolve('public', CHARACTERS.momo.fullBodySrc.slice(1))
+  assert.ok(existsSync(file), `missing sprite asset ${file}`)
+
+  const parsed = extractEmotion('[emotion:dramatic] Wait—four whole Guntha?!')
+  assert.equal(parsed.emotion, 'dramatic')
+  assert.equal(parsed.replyText, 'Wait—four whole Guntha?!')
 
   const voices = [
     { lang: 'en-US', name: 'Microsoft David' },

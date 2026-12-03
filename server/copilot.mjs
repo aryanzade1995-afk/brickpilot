@@ -1,11 +1,29 @@
-/* Gemini 2.5 Flash Voice & Guided Co-Pilot API for BrickPilot.
- * Keeps GEMINI_API_KEY strictly server-side and returns typed function calls
- * so the frontend executes deterministic Zustand/Router updates. */
+/* Gemini Voice & Anime Companion API for BrickPilot.
+ * Keeps GEMINI_API_KEY strictly server-side, returns typed function calls +
+ * emotion cues, and synthesizes expressive Gemini TTS audio cleanly. */
 
 const KEY = () => process.env.GEMINI_API_KEY || ''
 const MODEL = () => process.env.COPILOT_MODEL || 'gemini-3.5-flash-lite'
-const ENDPOINT = (key) =>
-  `https://generativelanguage.googleapis.com/v1beta/models/${MODEL()}:generateContent?key=${key}`
+const TTS_MODEL = () => process.env.COPILOT_TTS_MODEL || 'gemini-3.8-flash-lite-tts'
+const ENDPOINT = (key, model = MODEL()) =>
+  `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`
+
+export const COPILOT_EMOTIONS = ['excited', 'teasing', 'dramatic', 'thinking', 'warm', 'confused']
+
+const TTS_VOICE_BY_CHARACTER = {
+  momo: 'Aoede',
+}
+
+const TTS_EMOTION_CUE = {
+  excited: 'Say enthusiastically with bright, sparkly, bubbly anime best-friend energy',
+  teasing: 'Say playfully with a cheeky, friendly teasing anime chuckle',
+  dramatic: 'Say with lighthearted exaggerated comic anime shock and peppy flair',
+  thinking: 'Say gently with curious, pondering anime wonder',
+  warm: 'Say warmly and happily with bright encouraging studio energy',
+  confused: 'Say softly with cute puzzled anime curiosity',
+}
+
+const ttsCache = new Map()
 
 const LANG_NAME = {
   en: 'English',
@@ -208,56 +226,91 @@ const COPILOT_TOOLS = [
   },
 ]
 
-async function callGemini(body) {
+async function callGemini(body, model = MODEL(), timeoutMs = 25000) {
   const key = KEY()
   if (!key) throw new Error('GEMINI_API_KEY is not configured on the server.')
-  const res = await fetch(ENDPOINT(key), {
+  const res = await fetch(ENDPOINT(key, model), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(25000),
+    signal: AbortSignal.timeout(timeoutMs),
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error?.message || `Gemini API error (${res.status})`)
   return data
 }
 
-function softActionSummary(actions, language) {
+function inferActionEmotion(actions) {
+  if (!actions.length) return 'confused'
+  const names = new Set(actions.map((a) => a.name))
+  if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'generate')) return 'excited'
+  if (names.has('set_style') || names.has('set_solar') || names.has('set_project_name')) return 'excited'
+  const plot = actions.find((a) => a.name === 'set_plot_size')?.args
+  if (plot && ((typeof plot.guntha === 'number' && plot.guntha >= 3) || (typeof plot.guntha === 'number' && plot.guntha < 1))) {
+    return 'dramatic'
+  }
+  const rooms = actions.find((a) => a.name === 'set_rooms')?.args
+  if (rooms && typeof rooms.bedroomsWithBath === 'number' && rooms.bedroomsWithBath >= 4) return 'dramatic'
+  if (names.has('set_vastu') || names.has('set_household')) return 'warm'
+  return 'teasing'
+}
+
+export function extractEmotion(rawText, actions = []) {
+  const text = String(rawText || '').trim()
+  const match = /^\s*\[emotion:([a-z_]+)\]\s*/i.exec(text)
+  const tag = match?.[1]?.toLowerCase()
+  const clean = text.replace(/^\s*\[emotion:[a-z_]+\]\s*/gi, '').trim()
+  const emotion = COPILOT_EMOTIONS.includes(tag) ? tag : inferActionEmotion(actions)
+  return { replyText: clean, emotion }
+}
+
+function momoActionSummary(actions, language) {
   if (!actions.length) {
-    if (language === 'hi') return 'मुझे यह साफ समझ नहीं आया—क्या आप कृपया फिर से कह सकते हैं या स्क्रीन पर चुन सकते हैं?'
-    if (language === 'mr') return 'मला ते नीट समजले नाही—कृपया पुन्हा सांगाल का किंवा स्क्रीनवर निवडाल का?'
-    return 'I did not quite catch that—could you say it once more or tap an option on screen?'
+    if (language === 'hi') return { replyText: 'अरे? मेरे चश्मे से यह लाइन फिसल गई—एक बार फिर बताइए ना!', emotion: 'confused' }
+    if (language === 'mr') return { replyText: 'अरेरे, चष्म्यामागून नीट ऐकू आलं नाही—पुन्हा सांगशील का जरा?', emotion: 'confused' }
+    return { replyText: 'Wait, my glasses slipped—could you say that one more time or tap a quick option?', emotion: 'confused' }
   }
   const names = new Set(actions.map((a) => a.name))
+  const emotion = inferActionEmotion(actions)
   const proj = actions.find((a) => a.name === 'set_project_name')?.args?.name
   if (language === 'hi') {
-    if (names.has('advance_brief_step')) return 'बहुत बढ़िया—आइए अगले कदम पर चलते हैं।'
-    return proj ? `बहुत प्यारा नाम है—मैंने ${proj} सहेज लिया है। आइए आगे देखें।` : 'जी बिल्कुल, मैंने आपकी पसंद सहेज ली है।'
+    if (names.has('advance_brief_step')) return { replyText: 'येस! चलिए झटपट अगले कदम पर चलते हैं!', emotion: 'excited' }
+    return {
+      replyText: proj ? `वाह! ${proj} सुनकर ही हीरो वाला फील आ रहा है—अब प्लॉट साइज बताइए!` : 'डन डना डन! आपकी पसंद ब्लूप्रिंट में नोट हो गई!',
+      emotion,
+    }
   }
   if (language === 'mr') {
-    if (names.has('advance_brief_step')) return 'छान—चला पुढच्या टप्प्यावर जाऊया.'
-    return proj ? `खूप सुंदर नाव आहे—मी ${proj} नोंदवले आहे. चला पुढे पाहूया.` : 'नक्कीच, मी तुमची निवड नोंदवली आहे.'
+    if (names.has('advance_brief_step')) return { replyText: 'येस्स! चला पटकन पुढच्या टप्प्यावर जाऊया!', emotion: 'excited' }
+    return {
+      replyText: proj ? `मस्तच! ${proj} हे नाव एकदम झकास वाटतंय—आता प्लॉट साइज सांग बरं!` : 'झालं बॉस! मी सगळं ब्लूप्रिंटवर पक्कं लिहून घेतलंय!',
+      emotion,
+    }
   }
   if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'generate')) {
-    return 'Everything looks ready—let us bring your home concepts to life.'
+    return { replyText: 'Blueprint power, activate!! Let us bring your 2D and 3D villa options to life right now!', emotion: 'excited' }
   }
-  if (proj && names.has('set_plot_size')) {
-    return `Lovely—I have named your home ${proj} and saved the plot size.`
+  const plot = actions.find((a) => a.name === 'set_plot_size')?.args
+  if (proj && plot) {
+    return { replyText: `Ooh, ${proj}?! Big main-character energy—and I locked in your plot size too!`, emotion: 'excited' }
   }
-  if (proj) return `Lovely name—${proj} is set. Let us look at your site next.`
-  if (names.has('set_plot_size') && names.has('set_road_edges')) return 'Got it—plot size and road approach are saved nicely.'
-  if (names.has('set_plot_size')) return 'Lovely, I have updated your plot dimensions.'
-  if (names.has('set_road_edges')) return 'Noted gently—your main road approach is updated.'
-  if (names.has('set_facing') || names.has('set_climate')) return 'Saved—knowing orientation and climate keeps the home naturally comfortable.'
-  if (names.has('set_household')) return 'Thank you—tailoring the layout around your family feels right.'
-  if (names.has('set_vastu')) return 'Understood—I have updated your Vastu preference.'
-  if (names.has('set_levels')) return 'Saved nicely—storeys and ceiling height are updated.'
-  if (names.has('set_rooms')) return 'Got it—your room counts are updated.'
-  if (names.has('set_style')) return 'Wonderful choice—I love how that architectural character feels.'
-  if (names.has('set_entry')) return 'Lovely—your front entrance details are in place.'
-  if (names.has('set_solar')) return 'Noted—your rooftop solar preference is updated.'
-  if (names.has('navigate_workspace')) return 'Here you are—take a calm look around whenever you are ready.'
-  return 'Lovely, I have updated that for you.'
+  if (proj) return { replyText: `${proj}! That already sounds like an award-winning villa—how big is our plot?`, emotion: 'excited' }
+  if (plot && typeof plot.guntha === 'number' && plot.guntha >= 3) {
+    return { replyText: `Wait, ${plot.guntha} whole Guntha?! That is basically a mini resort—let us check where the road sits!`, emotion: 'dramatic' }
+  }
+  if (names.has('set_plot_size') && names.has('set_road_edges')) return { replyText: 'Boom! Plot size and road direction pinned right onto my blueprint!', emotion: 'excited' }
+  if (names.has('set_plot_size')) return { replyText: 'Gotcha! Plot dimensions sketched onto the sheet—which edge meets the road?', emotion: 'teasing' }
+  if (names.has('set_road_edges')) return { replyText: 'Road side locked in! I already know where your dramatic front entry goes.', emotion: 'teasing' }
+  if (names.has('set_facing') || names.has('set_climate')) return { replyText: 'Ooh nice—matching sunlight and climate keeps AC bills way happier too!', emotion: 'warm' }
+  if (names.has('set_household')) return { replyText: 'Aww, planning properly for the whole family makes the house feel alive!', emotion: 'warm' }
+  if (names.has('set_vastu')) return { replyText: 'Vastu rules noted—no fighting the compass on my watch!', emotion: 'teasing' }
+  if (names.has('set_levels')) return { replyText: 'Floors updated! Time to pack all the awesome rooms inside.', emotion: 'excited' }
+  if (names.has('set_rooms')) return { replyText: 'Room list grabbed—let us make sure nobody fights over bathrooms!', emotion: 'dramatic' }
+  if (names.has('set_style')) return { replyText: 'Ooh, great taste!! That exterior look is going to turn heads on your street!', emotion: 'excited' }
+  if (names.has('set_entry')) return { replyText: 'Front entrance sorted! First impressions matter most, right?', emotion: 'warm' }
+  if (names.has('set_solar')) return { replyText: 'Free sunshine power unlocked! Saving the planet and the wallet.', emotion: 'excited' }
+  if (names.has('navigate_workspace')) return { replyText: 'Ta-da! Brought you straight over—take a look around!', emotion: 'excited' }
+  return { replyText: 'All penciled onto the blueprint cleanly!', emotion: 'warm' }
 }
 
 export async function handleCopilotRequest(req, res, readJson) {
@@ -267,7 +320,51 @@ export async function handleCopilotRequest(req, res, readJson) {
   }
 
   if (req.method === 'GET' && req.url === '/api/copilot/health') {
-    return send(200, { ok: true, configured: Boolean(KEY()), model: MODEL(), persona: 'Meera' })
+    return send(200, {
+      ok: true,
+      configured: Boolean(KEY()),
+      model: MODEL(),
+      ttsModel: TTS_MODEL(),
+      persona: 'Momo',
+    })
+  }
+
+  if (req.method === 'POST' && req.url === '/api/copilot/speak') {
+    try {
+      const { text = '', emotion = 'warm', language = 'en', characterId = 'momo' } = await readJson(req, 64e3)
+      const cleanText = String(text || '').trim().slice(0, 600)
+      if (!cleanText) return send(400, { ok: false, error: 'Text is required for speech.' })
+      const safeEmotion = COPILOT_EMOTIONS.includes(emotion) ? emotion : 'warm'
+      const safeChar = characterId in TTS_VOICE_BY_CHARACTER ? characterId : 'momo'
+      const voiceName = process.env.COPILOT_TTS_VOICE || TTS_VOICE_BY_CHARACTER[safeChar]
+      const cacheKey = `${safeChar}|${language}|${safeEmotion}|${cleanText}`
+      if (ttsCache.has(cacheKey)) {
+        return send(200, { ok: true, cached: true, ...ttsCache.get(cacheKey) })
+      }
+      const cue = TTS_EMOTION_CUE[safeEmotion] || TTS_EMOTION_CUE.warm
+      const out = await callGemini(
+        {
+          contents: [{ parts: [{ text: `${cue} (${LANG_NAME[language] || 'English'}): ${cleanText}` }] }],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } },
+          },
+        },
+        TTS_MODEL(),
+        14000,
+      )
+      const audio = out?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data)?.inlineData
+      if (!audio?.data) throw new Error('Gemini TTS returned no audio.')
+      const payload = { audioBase64: audio.data, mimeType: audio.mimeType || 'audio/wav' }
+      if (ttsCache.size >= 50) {
+        const oldest = ttsCache.keys().next().value
+        ttsCache.delete(oldest)
+      }
+      ttsCache.set(cacheKey, payload)
+      return send(200, { ok: true, cached: false, ...payload })
+    } catch (error) {
+      return send(503, { ok: false, error: String(error?.message || error) })
+    }
   }
 
   if (req.method === 'POST' && req.url === '/api/copilot/narrate') {
@@ -275,21 +372,27 @@ export async function handleCopilotRequest(req, res, readJson) {
       const { route = '/workspace', language = 'en', currentQuestion = '', stateSnapshot = {} } = await readJson(req, 1e6)
       const lang = LANG_NAME[language] || 'English'
       const prompt =
-        `You are Meera, BrickPilot's gentle, calm female residential architect companion.\n` +
-        `Respond ONLY in ${lang} in 2 short, soft, reassuring spoken sentences (no markdown, no exclamation overload, no bullet points).\n` +
+        `You are Momo, BrickPilot's funny, bubbly Indian anime residential studio architect intern wearing round glasses and holding a giant blueprint roll.\n` +
+        `Start your response with EXACTLY one emotion tag from [emotion:excited], [emotion:teasing], [emotion:dramatic], [emotion:thinking], or [emotion:warm].\n` +
+        `Then respond ONLY in ${lang} in 2 short, cheerful, playful spoken sentences (zero markdown, no asterisks/stage directions).\n` +
         `Current route: ${route}\n` +
         `Current guided question: ${currentQuestion}\n` +
         `Current project state: ${JSON.stringify(stateSnapshot)}\n` +
-        `Briefly explain what is on this screen in plain human words and softly invite the user to reply or tap.`
+        `Playfully explain what is on this screen and invite the user to speak or tap.`
 
       const out = await callGemini({
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.5, maxOutputTokens: 220 },
+        generationConfig: { temperature: 0.65, maxOutputTokens: 220 },
       })
-      const speechText =
-        out?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join(' ').trim() ||
-        'Take your time on this step—tell me what you would like to change, or tap any option on screen.'
-      return send(200, { ok: true, speechText })
+      const raw = out?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join(' ').trim()
+      const parsed = extractEmotion(raw)
+      return send(200, {
+        ok: true,
+        emotion: parsed.emotion,
+        speechText:
+          parsed.replyText ||
+          'Ooh, look at this step! Tell me what you want to tweak, or tap any option on screen!',
+      })
     } catch (error) {
       return send(500, { ok: false, error: String(error?.message || error) })
     }
@@ -313,9 +416,10 @@ export async function handleCopilotRequest(req, res, readJson) {
 
       const lang = LANG_NAME[language] || 'English'
       const systemInstruction =
-        `You are Meera, BrickPilot's calm, warm female studio architect helping a homeowner step by step.\n` +
-        `Personality: gentle, reassuring, conversational, concise (1 to 2 soft spoken sentences, no markdown, no excessive exclamation marks).\n` +
-        `Always respond in ${lang}. Whenever you call tool function(s), ALSO include 1 to 2 warm spoken text sentences affirming what you noted and gently inviting the next thought.\n` +
+        `You are Momo, BrickPilot's funny, enthusiastic young Indian anime architect intern with round glasses and a giant blueprint roll.\n` +
+        `Personality: upbeat, witty, lightly comedic anime sidekick energy (1 to 2 crisp spoken sentences, zero markdown, zero *stage asterisks*).\n` +
+        `Always start your spoken text reply with ONE tag from [emotion:excited], [emotion:teasing], [emotion:dramatic], [emotion:thinking], [emotion:warm], or [emotion:confused], matching your joke/reaction.\n` +
+        `Respond in ${lang}. Whenever you call tool function(s), ALSO include 1 to 2 playful spoken sentences reacting to what the user chose and nudging the next step.\n` +
         `Current route: ${route}\n` +
         `Current question being asked: ${currentQuestion}\n` +
         `Current state: ${JSON.stringify(stateSnapshot)}\n` +
@@ -331,23 +435,26 @@ export async function handleCopilotRequest(req, res, readJson) {
         systemInstruction: { parts: [{ text: systemInstruction }] },
         contents: [{ role: 'user', parts: userParts }],
         tools: [{ functionDeclarations: COPILOT_TOOLS }],
-        generationConfig: { temperature: 0.25, maxOutputTokens: 350 },
+        generationConfig: { temperature: 0.35, maxOutputTokens: 350 },
       })
 
       const parts = out?.candidates?.[0]?.content?.parts || []
       const actions = parts
         .filter((p) => p.functionCall)
         .map((p) => ({ name: p.functionCall.name, args: p.functionCall.args || {} }))
-      let replyText = parts
+      const rawText = parts
         .filter((p) => typeof p.text === 'string' && p.text.trim())
         .map((p) => p.text.trim())
         .join(' ')
+      const parsed = extractEmotion(rawText, actions)
+      const fallback = momoActionSummary(actions, language)
 
-      if (!replyText) {
-        replyText = softActionSummary(actions, language)
-      }
-
-      return send(200, { ok: true, replyText, actions })
+      return send(200, {
+        ok: true,
+        replyText: parsed.replyText || fallback.replyText,
+        emotion: parsed.replyText ? parsed.emotion : fallback.emotion,
+        actions,
+      })
     } catch (error) {
       return send(500, { ok: false, error: String(error?.message || error) })
     }

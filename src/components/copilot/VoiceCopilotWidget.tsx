@@ -12,10 +12,10 @@ import {
 } from '@/lib/copilot/questionBank.ts'
 import { executeCopilotActions, type CopilotAction } from '@/lib/copilot/actionExecutor.ts'
 import {
-  MEERA_POSE_LABEL,
-  MEERA_POSE_SRC,
+  CHARACTERS,
   pickPreferredFemaleVoice,
-  resolveMeeraPose,
+  resolveCompanionState,
+  type CopilotEmotion,
 } from '@/lib/copilot/persona.ts'
 import { cx } from '@/lib/cx.ts'
 
@@ -47,8 +47,9 @@ export function VoiceCopilotWidget() {
   const brief = useStudio((s) => s.brief)
   const language = useLanguage((s) => s.language)
 
-  // Only show on main from-scratch workspace routes (exclude Start from my plan)
+  // Show only on main from-scratch workspace routes (exclude Start from my plan)
   const isVisible = pathname.startsWith('/workspace') && !pathname.startsWith('/workspace/existing')
+  const character = CHARACTERS.momo
 
   const step = Number(searchParams.get('step') ?? 0) || 0
   const sub = Number(searchParams.get('sub') ?? 0) || 0
@@ -59,12 +60,11 @@ export function VoiceCopilotWidget() {
   const [listening, setListening] = useState(false)
   const [busy, setBusy] = useState(false)
   const [speaking, setSpeaking] = useState(false)
+  const [emotion, setEmotion] = useState<CopilotEmotion>('warm')
   const [justConfirmed, setJustConfirmed] = useState(false)
   const [interimText, setInterimText] = useState('')
   const [textInput, setTextInput] = useState('')
-  const [caption, setCaption] = useState(
-    'Hi, I am Meera. Tap Start 1-by-1 Guide or just speak whenever you are ready.',
-  )
+  const [caption, setCaption] = useState(character.greeting)
   const [chips, setChips] = useState<string[]>([])
   const [error, setError] = useState('')
   const [questionIndex, setQuestionIndex] = useState(0)
@@ -75,35 +75,53 @@ export function VoiceCopilotWidget() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const mediaChunksRef = useRef<Blob[]>([])
   const skipWatcherRef = useRef(false)
-  const smileTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const latestTranscriptRef = useRef('')
+  const ttsAbortRef = useRef<AbortController | null>(null)
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+  const clientAudioCacheRef = useRef<Map<string, string>>(new Map())
 
-  const pose = useMemo(
-    () => resolveMeeraPose({ listening, busy, speaking, justConfirmed }),
-    [listening, busy, speaking, justConfirmed],
+  const activeState = useMemo(
+    () => resolveCompanionState({ listening, busy, speaking, emotion, justConfirmed }),
+    [listening, busy, speaking, emotion, justConfirmed],
   )
+  const reaction = character.reactions[activeState]
 
-  const triggerSmile = useCallback(() => {
-    if (smileTimerRef.current) clearTimeout(smileTimerRef.current)
-    setJustConfirmed(true)
-    smileTimerRef.current = setTimeout(() => setJustConfirmed(false), 2600)
+  const stopSpeech = useCallback(() => {
+    if (ttsAbortRef.current) {
+      ttsAbortRef.current.abort()
+      ttsAbortRef.current = null
+    }
+    if (audioRef.current) {
+      audioRef.current.pause()
+      audioRef.current.src = ''
+      audioRef.current = null
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel()
+    }
+    setSpeaking(false)
   }, [])
 
-  // Preload all 5 static WebP poses once so pose switches are instant
+  const triggerReaction = useCallback((nextEmotion: CopilotEmotion = 'excited') => {
+    if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current)
+    setEmotion(nextEmotion)
+    setJustConfirmed(true)
+    confirmTimerRef.current = setTimeout(() => setJustConfirmed(false), 3000)
+  }, [])
+
   useEffect(() => {
     if (!isVisible || typeof window === 'undefined') return
-    for (const src of Object.values(MEERA_POSE_SRC)) {
-      const img = new Image()
-      img.src = src
-    }
-  }, [isVisible])
+    const img = new Image()
+    img.src = character.fullBodySrc
+  }, [isVisible, character.fullBodySrc])
 
   useEffect(() => {
     return () => {
-      if (smileTimerRef.current) clearTimeout(smileTimerRef.current)
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) window.speechSynthesis.cancel()
+      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current)
+      stopSpeech()
     }
-  }, [])
+  }, [stopSpeech])
 
   const setBriefStep = useCallback(
     (nextStep: number, nextSub = 0) => {
@@ -124,7 +142,6 @@ export function VoiceCopilotWidget() {
     return getQuestionForLocation(pathname, step, sub)
   }, [pathname, step, sub, questionIndex])
 
-  // Keep questionIndex synchronized when user clicks step tabs manually in Brief.tsx
   useEffect(() => {
     if (pathname !== '/workspace') return
     const current = BRIEF_QUESTIONS[questionIndex]
@@ -135,10 +152,9 @@ export function VoiceCopilotWidget() {
     if (matchingIdx >= 0) setQuestionIndex(matchingIdx)
   }, [pathname, step, sub, questionIndex])
 
-  const speak = useCallback(
-    (text: string) => {
-      setCaption(text)
-      if (muted || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+  const speakBrowserFallback = useCallback(
+    (text: string, targetEmotion: CopilotEmotion) => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
         setSpeaking(false)
         return
       }
@@ -148,8 +164,9 @@ export function VoiceCopilotWidget() {
         utter.lang = SPEECH_LANG[language] || 'en-IN'
         const voice = pickPreferredFemaleVoice(window.speechSynthesis.getVoices(), language)
         if (voice) utter.voice = voice
-        utter.rate = 0.96
-        utter.pitch = 1.04
+        const meta = character.reactions[targetEmotion] || character.reactions.warm
+        utter.rate = meta.rate
+        utter.pitch = meta.pitch
         utter.onstart = () => setSpeaking(true)
         utter.onend = () => setSpeaking(false)
         utter.onerror = () => setSpeaking(false)
@@ -159,7 +176,73 @@ export function VoiceCopilotWidget() {
         setSpeaking(false)
       }
     },
-    [muted, language],
+    [language, character.reactions],
+  )
+
+  const speak = useCallback(
+    (text: string, targetEmotion: CopilotEmotion = 'warm') => {
+      setCaption(text)
+      setEmotion(targetEmotion)
+      stopSpeech()
+      if (muted || typeof window === 'undefined') return
+
+      const cacheKey = `${character.id}|${language}|${targetEmotion}|${text}`
+      const playAudioDataUrl = (dataUrl: string) => {
+        const audio = new Audio(dataUrl)
+        audioRef.current = audio
+        audio.onended = () => setSpeaking(false)
+        audio.onerror = () => {
+          setSpeaking(false)
+          speakBrowserFallback(text, targetEmotion)
+        }
+        setSpeaking(true)
+        void audio.play().catch(() => {
+          setSpeaking(false)
+          speakBrowserFallback(text, targetEmotion)
+        })
+      }
+
+      const cached = clientAudioCacheRef.current.get(cacheKey)
+      if (cached) {
+        playAudioDataUrl(cached)
+        return
+      }
+
+      const controller = new AbortController()
+      ttsAbortRef.current = controller
+      void (async () => {
+        try {
+          const res = await fetch('/api/copilot/speak', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              text,
+              emotion: targetEmotion,
+              language,
+              characterId: character.id,
+            }),
+            signal: controller.signal,
+          })
+          const data = await res.json().catch(() => ({}))
+          if (!res.ok || !data?.ok || !data?.audioBase64) {
+            throw new Error(data?.error || 'TTS unavailable')
+          }
+          if (controller.signal.aborted) return
+          const mime = String(data.mimeType || 'audio/wav')
+          const dataUrl = `data:${mime};base64,${data.audioBase64}`
+          if (clientAudioCacheRef.current.size >= 30) {
+            const firstKey = clientAudioCacheRef.current.keys().next().value
+            if (firstKey) clientAudioCacheRef.current.delete(firstKey)
+          }
+          clientAudioCacheRef.current.set(cacheKey, dataUrl)
+          playAudioDataUrl(dataUrl)
+        } catch (err) {
+          if ((err as Error)?.name === 'AbortError' || controller.signal.aborted) return
+          speakBrowserFallback(text, targetEmotion)
+        }
+      })()
+    },
+    [character.id, language, muted, speakBrowserFallback, stopSpeech],
   )
 
   const stateSnapshot = useMemo(
@@ -183,24 +266,21 @@ export function VoiceCopilotWidget() {
     [brief],
   )
 
-  // Ask randomized question whenever guided mode is active and location/question changes
   useEffect(() => {
     if (!isVisible || !guidedActive) return
     if (pathname === '/workspace' && currentQuestion) {
       lastSignatureRef.current = currentQuestion.signature(brief)
       const prompt = pickRandomVariation(currentQuestion.prompts, lastPromptRef.current)
       lastPromptRef.current = prompt
-      speak(prompt)
+      speak(prompt, 'excited')
     } else if (pathname !== '/workspace') {
       const prompt = getWorkspacePrompt(pathname, lastPromptRef.current)
       lastPromptRef.current = prompt
-      speak(prompt)
+      speak(prompt, 'warm')
     }
-    // Intentionally trigger on route/question transitions only
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isVisible, guidedActive, pathname, currentQuestion?.id])
 
-  // Dual-input watcher: if user manually clicks/types the current question's field, confirm & advance!
   useEffect(() => {
     if (!isVisible || !guidedActive || pathname !== '/workspace' || !currentQuestion) return
     const nextSig = currentQuestion.signature(brief)
@@ -217,8 +297,8 @@ export function VoiceCopilotWidget() {
       const timer = setTimeout(() => {
         const confirmText = pickRandomVariation(currentQuestion.confirmations)
         setChips([`Selected: ${currentQuestion.fieldKey}`])
-        triggerSmile()
-        speak(confirmText)
+        triggerReaction('excited')
+        speak(confirmText, 'excited')
         const idx = BRIEF_QUESTIONS.findIndex((q) => q.id === currentQuestion.id)
         const nextQ = idx >= 0 && idx + 1 < BRIEF_QUESTIONS.length ? BRIEF_QUESTIONS[idx + 1] : null
         if (nextQ) {
@@ -230,7 +310,7 @@ export function VoiceCopilotWidget() {
       }, 900)
       return () => clearTimeout(timer)
     }
-  }, [isVisible, guidedActive, pathname, currentQuestion, brief, step, sub, setBriefStep, speak, triggerSmile])
+  }, [isVisible, guidedActive, pathname, currentQuestion, brief, step, sub, setBriefStep, speak, triggerReaction])
 
   const sendCommand = useCallback(
     async (payload: { transcript?: string; audioBase64?: string; mimeType?: string }) => {
@@ -252,6 +332,7 @@ export function VoiceCopilotWidget() {
         const data = await res.json()
         if (!res.ok || !data.ok) throw new Error(data?.error || 'Could not process voice command.')
 
+        const nextEmotion: CopilotEmotion = (data.emotion as CopilotEmotion) || 'excited'
         const actions: CopilotAction[] = Array.isArray(data.actions) ? data.actions : []
         if (actions.length > 0) {
           skipWatcherRef.current = true
@@ -263,7 +344,7 @@ export function VoiceCopilotWidget() {
             navigate,
           })
           setChips(labels)
-          triggerSmile()
+          triggerReaction(nextEmotion)
           if (pathname === '/workspace') {
             const activeIdx = currentQuestion
               ? BRIEF_QUESTIONS.findIndex((q) => q.id === currentQuestion.id)
@@ -277,15 +358,18 @@ export function VoiceCopilotWidget() {
               }
             }
           }
+        } else {
+          setEmotion(nextEmotion)
         }
-        if (data.replyText) speak(data.replyText)
+        if (data.replyText) speak(data.replyText, nextEmotion)
       } catch (err) {
+        setEmotion('confused')
         setError(String((err as Error)?.message || err))
       } finally {
         setBusy(false)
       }
     },
-    [pathname, language, currentQuestion, questionIndex, stateSnapshot, step, sub, setBriefStep, navigate, speak, triggerSmile],
+    [pathname, language, currentQuestion, questionIndex, stateSnapshot, step, sub, setBriefStep, navigate, speak, triggerReaction],
   )
 
   const runCommand = useCallback((transcript: string) => sendCommand({ transcript }), [sendCommand])
@@ -306,8 +390,9 @@ export function VoiceCopilotWidget() {
       })
       const data = await res.json()
       if (!res.ok || !data.ok) throw new Error(data?.error || 'Narration unavailable.')
-      if (data.speechText) speak(data.speechText)
+      if (data.speechText) speak(data.speechText, (data.emotion as CopilotEmotion) || 'warm')
     } catch (err) {
+      setEmotion('confused')
       setError(String((err as Error)?.message || err))
     } finally {
       setBusy(false)
@@ -334,13 +419,12 @@ export function VoiceCopilotWidget() {
     const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition
     if (!SpeechRec) {
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-        setError('Microphone recording is not supported in this browser. Use the text box below.')
+        setError('Microphone recording is not supported in this browser. Type below instead!')
         return
       }
-      if ('speechSynthesis' in window) window.speechSynthesis.cancel()
-      setSpeaking(false)
+      stopSpeech()
       setError('')
-      setInterimText('Listening via mic… tap mic again when done')
+      setInterimText('Momo is listening… tap mic when done!')
       void navigator.mediaDevices
         .getUserMedia({ audio: true })
         .then((stream) => {
@@ -377,8 +461,7 @@ export function VoiceCopilotWidget() {
       return
     }
     try {
-      if ('speechSynthesis' in window) window.speechSynthesis.cancel()
-      setSpeaking(false)
+      stopSpeech()
       const rec = new SpeechRec()
       rec.lang = SPEECH_LANG[language] || 'en-IN'
       rec.interimResults = true
@@ -422,7 +505,7 @@ export function VoiceCopilotWidget() {
       setInterimText('')
       setError(String((err as Error)?.message || err))
     }
-  }, [listening, language, runCommand, sendCommand])
+  }, [listening, language, runCommand, sendCommand, stopSpeech])
 
   const skipQuestion = () => {
     if (pathname !== '/workspace') return
@@ -448,174 +531,170 @@ export function VoiceCopilotWidget() {
 
   return (
     <div
-      className="fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2 max-w-[calc(100vw-2rem)]"
+      className="fixed bottom-3 right-3 sm:bottom-4 sm:right-4 z-50 flex items-end justify-end max-w-[calc(100vw-1rem)]"
       onKeyDown={(e) => {
         if (e.key === 'Escape' && open) {
           setOpen(false)
           setGuidedActive(false)
-          if ('speechSynthesis' in window) window.speechSynthesis.cancel()
+          stopSpeech()
         }
       }}
     >
       {open ? (
         <section
-          aria-label="Meera, BrickPilot Studio Companion"
-          className="relative flex flex-col items-end w-[min(calc(100vw-2rem),384px)]"
+          aria-label="Momo, Anime Architect Companion"
+          className="flex items-end gap-2 sm:gap-3 max-w-full"
         >
-          {/* Floating Editorial Chat Cloud */}
-          <div className="relative w-full rounded-2xl border border-line-strong bg-bg-raised p-4 shadow-2xl space-y-3">
-            <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="h-2 w-2 rounded-full bg-accent flex-none" />
-                <span className="font-mono text-[0.7rem] font-semibold uppercase tracking-wider text-ink truncate">
-                  Meera · Studio Architect
-                </span>
-                <span className="text-[0.68rem] text-ink-faint truncate">
-                  {MEERA_POSE_LABEL[pose]}
-                </span>
-              </div>
-              <div className="flex items-center gap-1 flex-none">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextMuted = !muted
-                    setMuted(nextMuted)
-                    if (nextMuted && 'speechSynthesis' in window) {
-                      window.speechSynthesis.cancel()
-                      setSpeaking(false)
-                    }
-                  }}
-                  aria-label={muted ? 'Unmute Meera voice' : 'Mute Meera voice'}
-                  className="p-1.5 rounded hover:bg-bg-inset text-ink-dim hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-                >
-                  {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpen(false)
-                    setGuidedActive(false)
-                    if ('speechSynthesis' in window) window.speechSynthesis.cancel()
-                    setSpeaking(false)
-                  }}
-                  aria-label="Minimize Meera"
-                  className="p-1.5 rounded hover:bg-bg-inset text-ink-dim hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-                >
-                  <X size={16} />
-                </button>
-              </div>
-            </div>
-
-            {/* Meera Speech Cloud Message */}
-            <div
-              role="status"
-              className="rounded-xl bg-bg-inset/80 border border-line px-3 py-2.5 text-[0.8rem] leading-relaxed text-ink"
-            >
-              {caption}
-            </div>
-
-            {/* Updated action confirmation pills */}
-            {chips.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {chips.map((c, i) => (
-                  <span
-                    key={i}
-                    className="text-[0.68rem] font-mono px-2 py-0.5 rounded-full bg-bg text-ink border border-line-strong"
-                  >
-                    ✓ {c}
+          {/* Left Column: Anime Chat Cloud + Mic/Text Bar */}
+          <div className="flex flex-col gap-2 w-[min(calc(100vw-7.5rem),340px)] min-w-0">
+            <div className="relative rounded-2xl border border-line-strong bg-bg-raised p-3.5 sm:p-4 shadow-2xl space-y-2.5">
+              {/* Cloud Header */}
+              <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="font-mono text-[0.68rem] font-semibold uppercase tracking-wider text-ink truncate">
+                    {character.name} · {character.title}
                   </span>
-                ))}
-              </div>
-            )}
-
-            {/* Quick-reply chips inside cloud so users can tap or speak */}
-            {quickChips.length > 0 && !listening && (
-              <div className="flex flex-wrap gap-1.5">
-                {quickChips.map((q) => (
+                  <span className="px-1.5 py-0.5 rounded bg-bg-inset border border-line font-mono text-[0.65rem] text-ink-dim flex-none">
+                    {reaction.badge} {reaction.label}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 flex-none">
                   <button
-                    key={q}
                     type="button"
-                    disabled={busy}
-                    onClick={() => void runCommand(q)}
-                    className="px-2.5 py-1 rounded-full border border-line bg-bg hover:bg-bg-inset hover:border-line-strong text-[0.72rem] text-ink-dim hover:text-ink transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-accent"
+                    onClick={() => {
+                      const nextMuted = !muted
+                      setMuted(nextMuted)
+                      if (nextMuted) stopSpeech()
+                    }}
+                    aria-label={muted ? 'Unmute Momo voice' : 'Mute Momo voice'}
+                    className="p-1.5 rounded hover:bg-bg-inset text-ink-dim hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                   >
-                    {q}
+                    {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false)
+                      setGuidedActive(false)
+                      stopSpeech()
+                    }}
+                    aria-label="Minimize Momo"
+                    className="p-1.5 rounded hover:bg-bg-inset text-ink-dim hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
               </div>
-            )}
 
-            {error && (
-              <p role="alert" className="text-xs text-bad bg-bad/5 border border-line-strong rounded-lg p-2">
-                {error}
-              </p>
-            )}
-
-            {/* Listening-to-you user cloud when microphone is open */}
-            {listening && (
+              {/* Speech Cloud Message */}
               <div
-                aria-live="polite"
-                className="flex items-center gap-2 rounded-xl border border-line-strong bg-bg px-3 py-2 text-xs text-ink"
+                role="status"
+                className="rounded-xl bg-bg-inset/80 border border-line px-3 py-2 text-[0.78rem] leading-relaxed text-ink"
               >
-                <span className="h-2 w-2 rounded-full bg-ink flex-none" />
-                <span className="min-w-0 truncate">
-                  {interimText || 'Listening softly… speak now'}
-                </span>
+                {caption}
               </div>
-            )}
 
-            {/* Controls Row */}
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setGuidedActive((v) => !v)}
-                className={cx(
-                  'px-3 py-1.5 rounded-lg text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent',
-                  guidedActive
-                    ? 'bg-accent text-white'
-                    : 'border border-line bg-bg text-ink hover:bg-bg-inset',
-                )}
-              >
-                {guidedActive ? 'Pause Guide' : 'Start 1-by-1 Guide'}
-              </button>
+              {/* Executed action badges */}
+              {chips.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {chips.map((c, i) => (
+                    <span
+                      key={i}
+                      className="text-[0.65rem] font-mono px-2 py-0.5 rounded-full bg-bg text-ink border border-line-strong"
+                    >
+                      ✓ {c}
+                    </span>
+                  ))}
+                </div>
+              )}
 
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void narratePage()}
-                className="px-2.5 py-1.5 rounded-lg border border-line bg-bg text-xs text-ink-dim hover:text-ink hover:bg-bg-inset disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-accent"
-              >
-                Read Page
-              </button>
+              {/* Quick-tap chips */}
+              {quickChips.length > 0 && !listening && (
+                <div className="flex flex-wrap gap-1.5">
+                  {quickChips.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void runCommand(q)}
+                      className="px-2.5 py-1 rounded-full border border-line bg-bg hover:bg-bg-inset hover:border-line-strong text-[0.7rem] text-ink-dim hover:text-ink transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-accent"
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              )}
 
-              {pathname === '/workspace' && (
+              {error && (
+                <p role="alert" className="text-xs text-bad bg-bad/5 border border-line-strong rounded-lg p-2">
+                  {error}
+                </p>
+              )}
+
+              {/* Live listening indicator bubble */}
+              {listening && (
+                <div
+                  aria-live="polite"
+                  className="flex items-center gap-2 rounded-xl border border-line-strong bg-bg px-3 py-2 text-xs text-ink"
+                >
+                  <span className="h-2 w-2 rounded-full bg-ink flex-none" />
+                  <span className="min-w-0 truncate">
+                    {interimText || 'Listening… speak right ahead!'}
+                  </span>
+                </div>
+              )}
+
+              {/* Guide / Page Controls */}
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
                 <button
                   type="button"
-                  onClick={skipQuestion}
-                  className="p-1.5 rounded-lg border border-line bg-bg text-ink-dim hover:text-ink hover:bg-bg-inset focus-visible:outline-2 focus-visible:outline-accent"
-                  aria-label="Next question"
-                  title="Next question"
+                  onClick={() => setGuidedActive((v) => !v)}
+                  className={cx(
+                    'px-2.5 py-1.5 rounded-lg text-[0.72rem] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent',
+                    guidedActive
+                      ? 'bg-accent text-white'
+                      : 'border border-line bg-bg text-ink hover:bg-bg-inset',
+                  )}
                 >
-                  <SkipForward size={16} />
+                  {guidedActive ? 'Pause Guide' : 'Start 1-by-1 Guide'}
                 </button>
-              )}
+
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void narratePage()}
+                  className="px-2.5 py-1.5 rounded-lg border border-line bg-bg text-[0.72rem] text-ink-dim hover:text-ink hover:bg-bg-inset disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  Read Page
+                </button>
+
+                {pathname === '/workspace' && (
+                  <button
+                    type="button"
+                    onClick={skipQuestion}
+                    className="p-1.5 rounded-lg border border-line bg-bg text-ink-dim hover:text-ink hover:bg-bg-inset focus-visible:outline-2 focus-visible:outline-accent"
+                    aria-label="Next question"
+                    title="Next question"
+                  >
+                    <SkipForward size={16} />
+                  </button>
+                )}
+              </div>
+
+              {/* Rightward chat bubble tail pointing toward Momo */}
+              <svg
+                aria-hidden="true"
+                width="14"
+                height="24"
+                viewBox="0 0 14 24"
+                className="hidden sm:block absolute bottom-12 -right-[13px] text-bg-raised drop-shadow-sm pointer-events-none"
+              >
+                <path d="M0 2 L0 22 L13 13 Z" fill="currentColor" />
+                <path d="M0 2 L13 13 L0 22" fill="none" stroke="rgba(23,23,23,0.28)" strokeWidth="1.2" />
+              </svg>
             </div>
 
-            {/* Speech Bubble Pointer Tail toward Meera */}
-            <svg
-              aria-hidden="true"
-              width="24"
-              height="14"
-              viewBox="0 0 24 14"
-              className="absolute -bottom-[13px] right-12 text-bg-raised drop-shadow-sm pointer-events-none"
-            >
-              <path d="M2 0 L22 0 L15 13 Z" fill="currentColor" />
-              <path d="M2 0 L15 13 L22 0" fill="none" stroke="rgba(23,23,23,0.28)" strokeWidth="1.2" />
-            </svg>
-          </div>
-
-          {/* Bottom Anchor: Input Pill + Static Human Character Figure */}
-          <div className="mt-2 flex items-end justify-end gap-3 w-full">
+            {/* Voice / Text Input Pill */}
             <form
               onSubmit={(e) => {
                 e.preventDefault()
@@ -624,13 +703,13 @@ export function VoiceCopilotWidget() {
                 setTextInput('')
                 void runCommand(val)
               }}
-              className="flex-1 min-w-0 flex items-center gap-1.5 rounded-full border border-line-strong bg-bg-raised p-1.5 shadow-lg mb-2"
+              className="flex items-center gap-1.5 rounded-full border border-line-strong bg-bg-raised p-1.5 shadow-xl"
             >
               <button
                 type="button"
                 disabled={busy}
                 onClick={toggleMic}
-                aria-label={listening ? 'Stop listening' : 'Speak to Meera'}
+                aria-label={listening ? 'Stop listening' : 'Speak to Momo'}
                 className={cx(
                   'p-2 rounded-full flex-none transition-colors focus-visible:outline-2 focus-visible:outline-accent',
                   listening ? 'bg-ink text-white' : 'bg-accent text-white hover:opacity-90',
@@ -643,7 +722,7 @@ export function VoiceCopilotWidget() {
                 type="text"
                 value={textInput}
                 onChange={(e) => setTextInput(e.target.value)}
-                placeholder={busy ? 'Meera is thinking…' : 'Say or type here…'}
+                placeholder={busy ? 'Momo is brainstorming…' : 'Speak or type here…'}
                 disabled={busy}
                 className="flex-1 min-w-0 bg-transparent px-2 py-1 text-xs text-ink outline-none placeholder:text-ink-faint"
               />
@@ -657,18 +736,26 @@ export function VoiceCopilotWidget() {
                 <Send size={16} />
               </button>
             </form>
+          </div>
 
-            {/* Static State-Swapped Character Portrait (0 animation loops) */}
+          {/* Right Column: Full-Body Standing Anime Figure + Static Emotion Marker */}
+          <div className="relative flex-none flex flex-col items-center">
+            <span
+              aria-hidden="true"
+              className="mb-1 px-2 py-0.5 rounded-full border border-line-strong bg-bg-raised font-mono text-[0.65rem] font-semibold text-ink shadow-sm"
+            >
+              {reaction.badge}
+            </span>
             <button
               type="button"
               onClick={() => setOpen(false)}
-              aria-label={`Meera (${MEERA_POSE_LABEL[pose]}), click to minimize`}
+              aria-label={`Momo (${reaction.label}), click to minimize`}
               className="relative flex-none select-none rounded-2xl focus-visible:outline-2 focus-visible:outline-accent"
             >
               <img
-                src={MEERA_POSE_SRC[pose]}
-                alt={`Meera architect companion — ${pose}`}
-                className="h-[136px] sm:h-[164px] w-auto object-contain object-bottom drop-shadow-md pointer-events-none"
+                src={character.fullBodySrc}
+                alt={`Momo full-body anime architect companion — ${reaction.label}`}
+                className="h-[196px] sm:h-[296px] w-auto object-contain object-bottom drop-shadow-lg pointer-events-none"
               />
             </button>
           </div>
@@ -677,17 +764,17 @@ export function VoiceCopilotWidget() {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          aria-label="Talk with Meera, Studio Architect"
+          aria-label="Talk with Momo, Blueprint Buddy"
           className="group flex items-center gap-2.5 rounded-full border border-line-strong bg-bg-raised pl-1.5 pr-4 py-1.5 text-xs font-medium text-ink shadow-xl hover:border-accent transition-colors focus-visible:outline-2 focus-visible:outline-accent"
         >
           <img
-            src={MEERA_POSE_SRC.smile}
-            alt="Meera"
-            className="h-10 w-10 rounded-full object-cover object-top border border-line bg-bg-inset flex-none"
+            src={character.fullBodySrc}
+            alt="Momo"
+            className="h-10 w-10 rounded-full object-cover object-[50%_12%] border border-line bg-bg-inset flex-none"
           />
           <span className="flex flex-col items-start leading-tight">
-            <span className="font-semibold text-ink">Ask Meera</span>
-            <span className="text-[0.68rem] text-ink-dim">Studio Guide</span>
+            <span className="font-semibold text-ink">Ask Momo</span>
+            <span className="text-[0.68rem] text-ink-dim">Anime Guide</span>
           </span>
         </button>
       )}

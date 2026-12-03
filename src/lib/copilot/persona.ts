@@ -1,38 +1,60 @@
-export type MeeraPose = 'standing' | 'speaking' | 'listening' | 'thinking' | 'smile'
+export type CopilotEmotion = 'excited' | 'teasing' | 'dramatic' | 'thinking' | 'warm' | 'confused'
+export type CompanionState = CopilotEmotion | 'listening' | 'standing'
+export type CharacterId = 'momo'
 
-export const MEERA_POSE_SRC: Record<MeeraPose, string> = {
-  standing: '/copilot/meera-standing.webp',
-  speaking: '/copilot/meera-speaking.webp',
-  listening: '/copilot/meera-listening.webp',
-  thinking: '/copilot/meera-thinking.webp',
-  smile: '/copilot/meera-smile.webp',
+export interface ReactionMeta {
+  badge: string
+  label: string
+  rate: number
+  pitch: number
 }
 
-export const MEERA_POSE_LABEL: Record<MeeraPose, string> = {
-  standing: 'Here with you',
-  speaking: 'Speaking',
-  listening: 'Listening…',
-  thinking: 'Thinking…',
-  smile: 'Updated',
+export interface CharacterProfile {
+  id: CharacterId
+  name: string
+  title: string
+  greeting: string
+  fullBodySrc: string
+  reactions: Record<CompanionState, ReactionMeta>
 }
 
-/** Deterministic static pose selector — swaps strictly on state changes with zero loop load. */
-export function resolveMeeraPose(state: {
+export const CHARACTERS: Record<CharacterId, CharacterProfile> = {
+  momo: {
+    id: 'momo',
+    name: 'Momo',
+    title: 'Blueprint Buddy',
+    greeting: 'Heya!! I am Momo! Ready to draw something awesome—what should we name your villa?',
+    fullBodySrc: '/copilot/momo-fullbody.webp',
+    reactions: {
+      standing: { badge: '✎', label: 'Ready!', rate: 1.02, pitch: 1.1 },
+      listening: { badge: '◉', label: 'Listening…', rate: 1.0, pitch: 1.1 },
+      thinking: { badge: '···', label: 'Brainstorming…', rate: 0.94, pitch: 1.04 },
+      excited: { badge: '✦ !!', label: 'Hyped!', rate: 1.09, pitch: 1.2 },
+      teasing: { badge: '♪', label: 'Playful', rate: 1.04, pitch: 1.15 },
+      dramatic: { badge: '!?', label: 'Whoa!!', rate: 0.96, pitch: 1.24 },
+      warm: { badge: '♥', label: 'Happy', rate: 0.99, pitch: 1.1 },
+      confused: { badge: '?', label: 'Wait huh?', rate: 0.95, pitch: 1.18 },
+    },
+  },
+}
+
+/** Resolves the active static emotion state with zero continuous animation loops. */
+export function resolveCompanionState(input: {
   listening: boolean
   busy: boolean
   speaking: boolean
+  emotion: CopilotEmotion
   justConfirmed: boolean
-}): MeeraPose {
-  if (state.listening) return 'listening'
-  if (state.busy) return 'thinking'
-  if (state.speaking) return 'speaking'
-  if (state.justConfirmed) return 'smile'
+}): CompanionState {
+  if (input.listening) return 'listening'
+  if (input.busy) return 'thinking'
+  if (input.speaking || input.justConfirmed) return input.emotion
   return 'standing'
 }
 
 const FEMALE_VOICE_HINTS: Record<string, RegExp[]> = {
-  en: [/neerja/i, /heera/i, /veena/i, /lekha/i, /raveena/i, /aditi/i, /libby|sonia|aria|jenny|zira/i, /female|natural/i],
-  hi: [/swara/i, /kalpana/i, /hemant/i, /google.*हिन्दी|hindi/i, /female|natural/i],
+  en: [/neerja/i, /heera/i, /veena/i, /lekha/i, /raveena/i, /aditi/i, /aria|jenny|sonia|libby|zira/i, /female|natural/i],
+  hi: [/swara/i, /kalpana/i, /google.*हिन्दी|hindi/i, /female|natural/i],
   mr: [/aarohi/i, /google.*मराठी|marathi/i, /swara/i, /female|natural/i],
 }
 
