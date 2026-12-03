@@ -145,6 +145,7 @@ test('Momo companion states resolve deterministically, sprite asset exists, emot
   assert.equal(pickPreferredFemaleVoice(voices, 'hi')?.name, 'Microsoft Swara')
 
   assert.equal(resolveServerCharacter('momo').ttsVoice, 'Zephyr')
+  assert.equal(resolveServerCharacter('momo').emotionTags.dramatic, '[gasps]')
   assert.equal(resolveServerCharacter('unknown').id, 'momo')
   assert.ok(CHARACTER_ROSTER.length >= 4 && CHARACTER_ROSTER.some((c) => c.id === 'momo' && c.available))
   useCopilotUi.getState().setOpen(true)

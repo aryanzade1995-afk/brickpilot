@@ -4,7 +4,7 @@
 
 const KEY = () => process.env.GEMINI_API_KEY || ''
 const MODEL = () => process.env.COPILOT_MODEL || 'gemini-3.5-flash-lite'
-const TTS_MODEL = () => process.env.COPILOT_TTS_MODEL || 'gemini-2.5-flash-preview-tts'
+const TTS_MODEL = () => process.env.COPILOT_TTS_MODEL || 'gemini-3.8-flash-tts'
 const ENDPOINT = (key, model = MODEL()) =>
   `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`
 
@@ -18,6 +18,14 @@ export const CHARACTER_CONFIGS = {
     ageCue: 'lively 18-year-old anime teen girl studio intern',
     personaPrompt:
       'You are Momo, a witty, bright 18-year-old Indian anime teen girl studio intern with round glasses and a giant blueprint roll. Speak like a fun late-teen anime friend (1 to 2 crisp spoken sentences, lighthearted jokes, zero markdown, zero *stage asterisks*).',
+    emotionTags: {
+      excited: '[excited]',
+      teasing: '[playful] [chuckle]',
+      dramatic: '[gasps]',
+      thinking: '[curious]',
+      warm: '[warmly]',
+      confused: '[curious]',
+    },
     emotionCues: {
       excited: 'Speak enthusiastically like an upbeat 18-year-old anime teen girl with bright happy energy',
       teasing: 'Speak playfully like a witty 18-year-old anime teen friend giving a cheeky grin',
@@ -371,6 +379,8 @@ export async function handleCopilotRequest(req, res, readJson) {
         return send(200, { ok: true, cached: true, ...ttsCache.get(cacheKey) })
       }
       const cue = char.emotionCues[safeEmotion] || char.emotionCues.warm
+      const tag = char.emotionTags?.[safeEmotion] || '[warmly]'
+      const taggedPrompt = `${tag} ${cleanText}`
       const primaryModel = TTS_MODEL()
       const callTts = async (model, promptText) => {
         const out = await callGemini(
@@ -387,25 +397,33 @@ export async function handleCopilotRequest(req, res, readJson) {
         const audio = out?.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data)?.inlineData
         if (!audio?.data) throw new Error('Gemini TTS returned no audio.')
         const rawMime = String(audio.mimeType || 'audio/wav')
-        if (rawMime.includes('L16') || rawMime.includes('pcm')) {
+        if (rawMime.toLowerCase().includes('l16') || rawMime.toLowerCase().includes('pcm')) {
           const rateMatch = /rate=(\d+)/i.exec(rawMime)
           const rate = rateMatch ? Number(rateMatch[1]) : 24000
-          return { audioBase64: pcmToWavBase64(audio.data, rate), mimeType: 'audio/wav' }
+          return { audioBase64: pcmToWavBase64(audio.data, rate), mimeType: 'audio/wav', ttsUsed: model }
         }
-        return { audioBase64: audio.data, mimeType: rawMime }
+        return { audioBase64: audio.data, mimeType: rawMime, ttsUsed: model }
       }
 
-      let payload
-      try {
-        const directedPrompt = primaryModel.includes('3.8')
-          ? cleanText
-          : `${cue}: ${cleanText}`
-        payload = await callTts(primaryModel, directedPrompt)
-      } catch (primaryErr) {
-        if (primaryModel === 'gemini-3.8-flash-lite-tts') throw primaryErr
-        // 3.8 fallback reads verbatim, so pass ONLY cleanText with zero stage cue!
-        payload = await callTts('gemini-3.8-flash-lite-tts', cleanText)
+      const attempts = [
+        [primaryModel, primaryModel.includes('lite-tts') ? cleanText : primaryModel.includes('2.5') ? `${cue}: ${cleanText}` : taggedPrompt],
+        ['gemini-3.8-flash-tts', taggedPrompt],
+        ['gemini-3.1-flash-tts-preview', taggedPrompt],
+        ['gemini-2.5-flash-preview-tts', `${cue}: ${cleanText}`],
+        ['gemini-3.8-flash-lite-tts', cleanText],
+      ].filter(([m], i, arr) => arr.findIndex(([x]) => x === m) === i)
+
+      let payload = null
+      let lastErr = null
+      for (const [model, promptText] of attempts) {
+        try {
+          payload = await callTts(model, promptText)
+          break
+        } catch (err) {
+          lastErr = err
+        }
       }
+      if (!payload) throw lastErr || new Error('All Gemini TTS models unavailable.')
       if (ttsCache.size >= 50) {
         const oldest = ttsCache.keys().next().value
         ttsCache.delete(oldest)

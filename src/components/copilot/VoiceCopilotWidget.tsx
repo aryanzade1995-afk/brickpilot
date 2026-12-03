@@ -61,6 +61,10 @@ const SPEECH_LANG: Record<string, string> = {
   mr: 'mr-IN',
 }
 
+// 44-byte header + 4 bytes silence (8kHz 8-bit mono PCM) to synchronously bless a persistent Audio element on user click
+const SILENT_WAV_DATA_URL =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQQAAACAgICA'
+
 export function VoiceCopilotWidget() {
   const { pathname } = useLocation()
   const navigate = useNavigate()
@@ -94,6 +98,7 @@ export function VoiceCopilotWidget() {
   const [textInput, setTextInput] = useState('')
   const [history, setHistory] = useState<ChatTurn[]>([])
   const [error, setError] = useState('')
+  const [usingBrowserFallback, setUsingBrowserFallback] = useState(false)
   const [questionIndex, setQuestionIndex] = useState(0)
 
   const lastPromptRef = useRef<string>('')
@@ -107,6 +112,7 @@ export function VoiceCopilotWidget() {
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const latestTranscriptRef = useRef('')
   const ttsAbortRef = useRef<AbortController | null>(null)
+  const unlockedAudioRef = useRef<HTMLAudioElement | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const speechSeqRef = useRef(0)
   const clientAudioCacheRef = useRef<Map<string, string>>(new Map())
@@ -133,6 +139,23 @@ export function VoiceCopilotWidget() {
     setHistory((prev) => [...prev.slice(-11), { ...turn, id: `${Date.now()}-${Math.random()}` }])
   }, [])
 
+  const unlockAudio = useCallback(() => {
+    if (typeof window === 'undefined') return null
+    if (!unlockedAudioRef.current) {
+      const audio = new Audio()
+      audio.preload = 'auto'
+      unlockedAudioRef.current = audio
+      audio.src = SILENT_WAV_DATA_URL
+      void audio
+        .play()
+        .then(() => {
+          if (audio.src === SILENT_WAV_DATA_URL) audio.pause()
+        })
+        .catch(() => {})
+    }
+    return unlockedAudioRef.current
+  }, [])
+
   const stopSpeech = useCallback(() => {
     speechSeqRef.current += 1
     if (ttsAbortRef.current) {
@@ -143,7 +166,6 @@ export function VoiceCopilotWidget() {
       audioRef.current.onended = null
       audioRef.current.onerror = null
       audioRef.current.pause()
-      audioRef.current.src = ''
       audioRef.current = null
     }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -247,21 +269,30 @@ export function VoiceCopilotWidget() {
       const cacheKey = `${character.id}|${language}|${targetEmotion}|${text}`
       const playAudioDataUrl = (dataUrl: string) => {
         if (mySeq !== speechSeqRef.current) return
-        const audio = new Audio(dataUrl)
+        const audio = unlockedAudioRef.current || new Audio()
+        unlockedAudioRef.current = audio
         audioRef.current = audio
+        audio.onended = null
+        audio.onerror = null
+        audio.pause()
+        audio.src = dataUrl
+        audio.playbackRate = 1
         audio.onended = () => {
           if (mySeq === speechSeqRef.current) setSpeaking(false)
         }
         audio.onerror = () => {
           if (mySeq !== speechSeqRef.current) return
           setSpeaking(false)
+          setUsingBrowserFallback(true)
           speakBrowserFallback(text, targetEmotion, mySeq)
         }
+        setUsingBrowserFallback(false)
         setSpeaking(true)
         void audio.play().catch((err: Error) => {
           if (mySeq !== speechSeqRef.current) return
           setSpeaking(false)
           if (err?.name !== 'AbortError' && err?.name !== 'NotAllowedError') {
+            setUsingBrowserFallback(true)
             speakBrowserFallback(text, targetEmotion, mySeq)
           }
         })
@@ -303,6 +334,7 @@ export function VoiceCopilotWidget() {
           playAudioDataUrl(dataUrl)
         } catch (err) {
           if (mySeq !== speechSeqRef.current || (err as Error)?.name === 'AbortError' || controller.signal.aborted) return
+          setUsingBrowserFallback(true)
           speakBrowserFallback(text, targetEmotion, mySeq)
         }
       })()
@@ -457,6 +489,7 @@ export function VoiceCopilotWidget() {
   const runCommand = useCallback((transcript: string) => sendCommand({ transcript }), [sendCommand])
 
   const narratePage = useCallback(async () => {
+    unlockAudio()
     setBusy(true)
     setError('')
     try {
@@ -480,9 +513,10 @@ export function VoiceCopilotWidget() {
     } finally {
       setBusy(false)
     }
-  }, [pathname, language, character.id, currentQuestion, stateSnapshot, speak])
+  }, [pathname, language, character.id, currentQuestion, stateSnapshot, speak, unlockAudio])
 
   const toggleMic = useCallback(() => {
+    unlockAudio()
     if (listening && recognitionRef.current) {
       recognitionRef.current.stop()
       setListening(false)
@@ -589,9 +623,10 @@ export function VoiceCopilotWidget() {
       setInterimText('')
       setError(String((err as Error)?.message || err))
     }
-  }, [listening, language, runCommand, sendCommand, stopSpeech])
+  }, [listening, language, runCommand, sendCommand, stopSpeech, unlockAudio])
 
   const skipQuestion = () => {
+    unlockAudio()
     if (pathname !== '/workspace') return
     const idx = currentQuestion ? BRIEF_QUESTIONS.findIndex((q) => q.id === currentQuestion.id) : questionIndex
     const nextIdx = Math.min(BRIEF_QUESTIONS.length - 1, idx + 1)
@@ -612,6 +647,7 @@ export function VoiceCopilotWidget() {
   }, [pathname, currentQuestion])
 
   const openAssistant = () => {
+    unlockAudio()
     setOpen(true)
     if (!hasOpenedOnceRef.current) {
       hasOpenedOnceRef.current = true
@@ -797,6 +833,11 @@ export function VoiceCopilotWidget() {
             </div>
           </div>
 
+          {usingBrowserFallback && !muted && (
+            <p className="rounded border border-line bg-bg-raised/90 px-2 py-0.5 text-[0.62rem] text-ink-dim">
+              Browser fallback voice (Gemini TTS busy)
+            </p>
+          )}
           {/* Live Mic Interim / Error Notice (only while actively listening or on error) */}
           {listening && interimText && !showDialogue && (
             <p aria-live="polite" className="max-w-[240px] truncate rounded border border-line-strong bg-bg-raised px-2.5 py-1 text-[0.68rem] text-ink shadow-sm">
@@ -858,7 +899,10 @@ export function VoiceCopilotWidget() {
                       key={q}
                       type="button"
                       disabled={busy}
-                      onClick={() => void runCommand(q)}
+                      onClick={() => {
+                        unlockAudio()
+                        void runCommand(q)
+                      }}
                       className="px-2 py-0.5 rounded border border-line bg-bg hover:bg-bg-inset text-[0.66rem] text-ink disabled:opacity-50"
                     >
                       {q}
@@ -872,6 +916,7 @@ export function VoiceCopilotWidget() {
                   e.preventDefault()
                   const val = textInput.trim()
                   if (!val || busy) return
+                  unlockAudio()
                   setTextInput('')
                   void runCommand(val)
                 }}
