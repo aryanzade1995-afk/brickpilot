@@ -29,6 +29,10 @@ try {
   await writeAtomicJson(resolve(cacheDirectory, `${replay.solarCacheKey}.json`), { jobId: basename(directory) })
   await progress({ status: 'complete', phase: 'Solar render and combined exports ready', progress: 100, result })
 } catch (error) {
-  await progress({ status: 'failed', phase: 'Solar replay stopped; accepted building preserved', error: error.message })
+  const msg = String(error?.message || error)
+  const friendly = msg.includes('Local Blender (BLENDER_BIN)')
+    ? 'Combined .blend/.png solar export requires local Blender (BLENDER_BIN). Your interactive 3D solar model and live GLB export above remain ready.'
+    : msg
+  await progress({ status: 'failed', phase: 'Solar replay stopped; accepted building preserved', error: friendly })
   process.exitCode = 1
 }

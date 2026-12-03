@@ -92,11 +92,11 @@ export function FastInteriorPreview({design}: {design:Design}) {
     activeRequest.current?.abort();setBusy(false);setError('');setFresh(false);setChecking(true)
     const controller=new AbortController()
     fetch('/api/interior-preview',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({design,config,quality:store.quality,lookupOnly:true}),signal:controller.signal})
-      .then(async response=>{const data=await response.json();if(!response.ok)throw new Error(data.error||'Could not check preview.');return data})
+      .then(async response=>{const raw=await response.text();let data: { cached?: boolean; url?: string; initialYaw?: number; error?: string };try{data=raw?JSON.parse(raw):{}}catch{throw new Error(`Preview service unavailable (HTTP ${response.status}).`)};if(!response.ok)throw new Error(data.error||'Could not check preview.');return data})
       .then(data=>{
         if(controller.signal.aborted || currentKey.current!==savedKey)return
         if(data.cached) {
-          if(useInterior360.getState().saved[savedKey]?.url!==data.url)useInterior360.getState().remember(savedKey,{url:data.url,initialYaw:data.initialYaw})
+          if(useInterior360.getState().saved[savedKey]?.url!==data.url)useInterior360.getState().remember(savedKey,{url:data.url!,initialYaw:data.initialYaw??0})
         }else useInterior360.getState().forget(savedKey)
         setVerifiedKey(savedKey)
       }).catch(e=>{if(!controller.signal.aborted && currentKey.current===savedKey)setError(e instanceof Error?e.message:'Could not check saved preview.')})
@@ -115,10 +115,12 @@ export function FastInteriorPreview({design}: {design:Design}) {
     const timer=setTimeout(()=>{timedOut=true;controller.abort()},610_000)
     try {
       const response=await fetch('/api/interior-preview',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({design,config,quality:store.quality,requestId}),signal:controller.signal})
-      const data=await response.json()
+      const raw=await response.text()
+      let data: { url?: string; initialYaw?: number; cached?: boolean; error?: string }
+      try { data = raw ? JSON.parse(raw) : {} } catch { throw new Error(`Render server is busy or restarting (HTTP ${response.status}). Please retry.`) }
       if(!response.ok) throw new Error(data.error || 'Preview unavailable.')
       if(!isCurrent())return
-      store.remember(savedKey,{url:data.url,initialYaw:data.initialYaw});setVerifiedKey(savedKey)
+      store.remember(savedKey,{url:data.url!,initialYaw:data.initialYaw??0});setVerifiedKey(savedKey)
       setFresh(!data.cached)
     } catch(e) {if(currentKey.current===savedKey && activeRequest.current===controller && (!controller.signal.aborted || timedOut))setError(timedOut?'Rendering took too long. Please retry.':e instanceof Error?e.message:'Preview unavailable. Please retry.')}
     finally {clearTimeout(timer);clearInterval(progress);if(activeRequest.current===controller){activeRequest.current=null;setBusy(false)}}

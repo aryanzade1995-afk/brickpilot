@@ -16,6 +16,8 @@ services:
         value: "gemini"
       - key: INTERIOR_PROVIDER
         value: "gemini"
+      - key: BLENDER_REMOTE_URL
+        value: "https://dhruvplayz-brickpilot-blender.hf.space"
       - key: GEMINI_API_KEY
         sync: false
       - key: VITE_SUPABASE_URL

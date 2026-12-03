@@ -1,9 +1,11 @@
-import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, createWriteStream } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { existsSync, readdirSync, statSync, createWriteStream } from 'node:fs'
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { availableParallelism } from 'node:os'
 import { fileURLToPath } from 'node:url'
+
+const DEFAULT_REMOTE_BLENDER = 'https://dhruvplayz-brickpilot-blender.hf.space'
 
 export const PROJECT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export function blenderExecutable() {
@@ -13,17 +15,90 @@ export function blenderExecutable() {
     .filter((name) => name.startsWith('blender-')).map((name) => resolve(tools, name, executable))
     .find((path) => existsSync(path)) || 'blender' : 'blender'
 }
+
+export function localBlenderInstalled() {
+  const executable = blenderExecutable()
+  if (existsSync(executable) && statSync(executable).isFile()) return true
+  return spawnSync(executable, ['--version'], { windowsHide: true, timeout: 3000 }).status === 0
+}
+
+export function resolveRemoteBlenderUrl() {
+  const explicit = (process.env.BLENDER_REMOTE_URL || '').trim()
+  if (explicit) return explicit
+  if (process.env.BLENDER_DISABLE_REMOTE === '1') return ''
+  return localBlenderInstalled() ? '' : DEFAULT_REMOTE_BLENDER
+}
 /** CPU threads for one Blender process: VILLA_BLENDER_THREADS, else every core */
 export const blenderThreads = () => process.env.VILLA_BLENDER_THREADS || String(availableParallelism())
 
 async function runRemoteBlender(remoteBase, args, logPath, timeoutMs, signal, script, onOutput) {
-  const idxIn = args.indexOf('--input')
-  const idxOut = args.indexOf('--out-dir')
-  const inputPath = idxIn >= 0 ? args[idxIn + 1] : null
-  const outDir = idxOut >= 0 ? args[idxOut + 1] : null
-  if (!inputPath || !outDir) throw new Error('Remote Blender requires --input and --out-dir')
-  const inputJson = JSON.parse(await readFile(inputPath, 'utf8'))
+  const flagValue = (flags) => {
+    for (const f of flags) {
+      const idx = args.indexOf(f)
+      if (idx >= 0 && idx + 1 < args.length) return args[idx + 1]
+    }
+    return null
+  }
+  const inputPath = flagValue(['--input', '--scene', '--replay'])
+  const sourcePath = flagValue(['--source'])
+  const outTarget = flagValue(['--out-dir', '--out', '--output'])
+  if ((!inputPath && !sourcePath) || !outTarget) {
+    throw new Error('Remote Blender requires an input (--input/--scene/--replay/--source) and output (--out-dir/--out/--output)')
+  }
+  const isOutFile = /\.(webp|png|jpe?g|glb)$/i.test(outTarget)
+  const outDir = isOutFile ? dirname(outTarget) : outTarget
+  const inputJson = inputPath ? JSON.parse(await readFile(inputPath, 'utf8')) : {}
+  const inputFiles = {}
+  const attachFile = async (p) => {
+    if (!p || !existsSync(p)) return
+    inputFiles[p.split(/[\\/]/).pop()] = (await readFile(p)).toString('base64')
+  }
+  await attachFile(sourcePath)
+  for (const k of ['baseBlend', 'baseManifest', 'payloadPath', 'structurePath', 'sourcePath']) {
+    if (typeof inputJson?.[k] === 'string') await attachFile(inputJson[k])
+  }
   await mkdir(outDir, { recursive: true })
+  // Remote worker runs each request in an ephemeral workspace, so strip --resume and --facade-base <dir>
+  const cleanArgs = []
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]
+    if (token === '--resume') continue
+    if (token === '--facade-base') {
+      i++
+      continue
+    }
+    cleanArgs.push(token)
+  }
+  const isDirectionImage = cleanArgs.includes('--direction-image')
+  if (script === 'blender/generator.py' && (cleanArgs.includes('--render') || cleanArgs.includes('--render-all') || isDirectionImage)) {
+    if (!cleanArgs.includes('--engine')) {
+      cleanArgs.push('--engine', (process.env.BLENDER_REMOTE_ENGINE || 'CYCLES').toUpperCase())
+    }
+    const qIdx = cleanArgs.indexOf('--quality')
+    const quality = qIdx >= 0 ? cleanArgs[qIdx + 1] : 'preview'
+    if (isDirectionImage) {
+      if (!cleanArgs.includes('--samples')) {
+        cleanArgs.push('--samples', process.env.BLENDER_REMOTE_DIRECTION_SAMPLES || '8')
+      }
+      if (!cleanArgs.includes('--resolution')) {
+        cleanArgs.push('--resolution', process.env.BLENDER_REMOTE_DIRECTION_RESOLUTION || '640x480')
+      }
+    } else if (quality === 'preview') {
+      if (!cleanArgs.includes('--samples')) {
+        cleanArgs.push('--samples', process.env.BLENDER_REMOTE_PREVIEW_SAMPLES || '12')
+      }
+      if (!cleanArgs.includes('--resolution')) {
+        cleanArgs.push('--resolution', process.env.BLENDER_REMOTE_PREVIEW_RESOLUTION || '960x720')
+      }
+    } else if (quality === 'final') {
+      if (!cleanArgs.includes('--samples')) {
+        cleanArgs.push('--samples', process.env.BLENDER_REMOTE_FINAL_SAMPLES || '24')
+      }
+      if (!cleanArgs.includes('--resolution')) {
+        cleanArgs.push('--resolution', process.env.BLENDER_REMOTE_FINAL_RESOLUTION || '1280x960')
+      }
+    }
+  }
 
   const timeout = AbortSignal.timeout(timeoutMs)
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
@@ -31,7 +106,7 @@ async function runRemoteBlender(remoteBase, args, logPath, timeoutMs, signal, sc
   const callRes = await fetch(`${baseUrl}/gradio_api/call/render_blender`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ data: [JSON.stringify({ inputJson, args, script })] }),
+    body: JSON.stringify({ data: [JSON.stringify({ inputJson, ...(Object.keys(inputFiles).length ? { inputFiles } : {}), args: cleanArgs, script })] }),
     signal: combined,
   })
   const callText = await callRes.text()
@@ -63,12 +138,13 @@ async function runRemoteBlender(remoteBase, args, logPath, timeoutMs, signal, sc
   for (const [name, b64] of Object.entries(data.files || {})) {
     const safeName = name.replace(/[\\/]/g, '')
     if (!safeName) continue
-    await writeFile(resolve(outDir, safeName), Buffer.from(String(b64), 'base64'))
+    const dest = isOutFile ? outTarget : resolve(outDir, safeName)
+    await writeFile(dest, Buffer.from(String(b64), 'base64'))
   }
 }
 
 export function runBlender(args, logPath, timeoutMs = 90 * 60 * 1000, threads = blenderThreads(), signal = undefined, script = 'blender/generator.py', onOutput = undefined, runtime = {}) {
-  const remoteBase = (process.env.BLENDER_REMOTE_URL || '').trim()
+  const remoteBase = resolveRemoteBlenderUrl()
   if (remoteBase) {
     return runRemoteBlender(remoteBase, args, logPath, timeoutMs, signal, script, onOutput)
   }

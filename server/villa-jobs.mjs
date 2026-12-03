@@ -7,7 +7,9 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, createReadStream, statSync } from 'node:fs'
 import { mkdir, writeFile, readFile, stat } from 'node:fs/promises'
 import { resolve, basename, extname } from 'node:path'
-import { PROJECT_ROOT, blenderExecutable } from './blender-process.mjs'
+import { PROJECT_ROOT, localBlenderInstalled, resolveRemoteBlenderUrl } from './blender-process.mjs'
+import { runDirectionImageJob } from './direction-image-runner.mjs'
+import { persistVillaJobToStorage, downloadArtifactBytes, storageConfigured } from './villa-storage.mjs'
 import { prepareSolarReplay } from './solar-replay.mjs'
 import { handleCadExport } from './villa-cad.mjs'
 
@@ -33,10 +35,37 @@ const publicJob = (job) => {
       quality:job.directionImage.quality,finishSignature:job.directionImage.finishSignature,url:`/api/villas/${job.id}/preview/hero`} }
 }
 async function execute(job) {
- return new Promise((done)=>{
+  if (job.mode === 'direction-image' && resolveRemoteBlenderUrl()) {
+    job.status = 'generating'
+    job.phase = 'Checking architecture'
+    job.progress = 3
+    try {
+      await runDirectionImageJob(job.directory, (event) => {
+        if (event.debug) {
+          job.debug.push(event.debug)
+          job.debug = job.debug.slice(-64)
+        } else {
+          Object.assign(job, event)
+        }
+      })
+    } catch (error) {
+      if (job.status !== 'complete') {
+        job.status = 'failed'
+        job.error ||= error?.message || 'Generation failed'
+      }
+    }
+    if (job.mode === 'direction-image' && job.status === 'complete' && readyHero(job)) {
+      await writeDirectionImageCache(ROOT, job.cacheKey, job.id).catch(() => {})
+    }
+    if (job.status === 'complete') {
+      void persistVillaJobToStorage(job)
+    }
+    return
+  }
+  return new Promise((done)=>{
   job.status = 'generating'; job.phase = job.mode === 'solar-replay' ? 'Opening accepted building' : 'Checking architecture'; job.progress = 3
   const worker = job.mode === 'direction-image' ? 'scripts/direction-image-worker.mjs' : job.mode === 'solar-replay' ? 'scripts/solar-villa-worker.mjs' : 'scripts/villa-worker.mjs'
-  const child = spawn(process.execPath, ['--experimental-strip-types', resolve(PROJECT_ROOT, worker), job.directory],
+  const child = spawn(process.execPath, ['--max-old-space-size=220', '--experimental-strip-types', resolve(PROJECT_ROOT, worker), job.directory],
     { cwd: PROJECT_ROOT, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
   job.workerPid=child.pid
   let pending = '', errors = ''
@@ -58,6 +87,7 @@ async function execute(job) {
     await writeFile(resolve(job.directory, 'status.json'), JSON.stringify(job)).catch(() => {})
     if(job.mode==='direction-image'&&job.status==='complete'&&readyHero(job))
       await writeDirectionImageCache(ROOT,job.cacheKey,job.id).catch(()=>{})
+    if (job.status === 'complete') void persistVillaJobToStorage(job)
     done()
   })
  })
@@ -96,19 +126,21 @@ export async function handleVillaRequest(req, res, readJson) {
       return true
     }
     if (req.method === 'GET' && path === '/api/villas/health') {
-      const remoteBase = (process.env.BLENDER_REMOTE_URL || '').trim()
+      const supported = Number(process.versions.node.split('.')[0]) >= 24
+      if (!supported) {
+        json(res, 200, { available: false, note: 'Blender generation requires Node.js 24 or newer' })
+        return true
+      }
+      if (localBlenderInstalled()) {
+        json(res, 200, { available: true, note: 'Local Blender procedural generation' })
+        return true
+      }
+      const remoteBase = resolveRemoteBlenderUrl()
       if (remoteBase) {
         json(res, 200, { available: true, note: 'Remote Blender worker (Hugging Face)' })
         return true
       }
-      const supported = Number(process.versions.node.split('.')[0]) >= 24
-      const executable = blenderExecutable()
-      // a file, not a folder: the project's own blender/ scripts directory must
-      // not pass for an installed `blender` executable
-      const installed = (existsSync(executable) && statSync(executable).isFile()) ||
-        spawnSync(executable, ['--version'], { windowsHide: true, timeout: 3000 }).status === 0
-      json(res, 200, { available: supported && installed,
-        note: !supported ? 'Blender generation requires Node.js 24 or newer' : installed ? 'Local Blender procedural generation' : 'Set BLENDER_BIN to your Blender executable' })
+      json(res, 200, { available: false, note: 'Set BLENDER_BIN or BLENDER_REMOTE_URL' })
       return true
     }
     if (req.method === 'POST' && path === '/api/villas/solar') {
@@ -175,12 +207,26 @@ export async function handleVillaRequest(req, res, readJson) {
     }
     const previewMatch=path.match(/^\/api\/villas\/([a-f0-9-]{36})\/preview\/hero$/)
     if(previewMatch&&['GET','HEAD'].includes(req.method)){
-      const job=jobs.get(previewMatch[1])??await restoreImage(previewMatch[1]),acceptedHero=job?.status==='complete'?job.result?.files.find(file=>file.endsWith('_hero.png')):null
+      const previewId = previewMatch[1]
+      const job=jobs.get(previewId)??await restoreImage(previewId),acceptedHero=job?.status==='complete'?job.result?.files.find(file=>file.endsWith('_hero.png')):null
       const file=job&&(readyHero(job)||(acceptedHero?resolve(job.result.directory,acceptedHero):null))
-      if(!file){json(res,404,{error:'Preview is not ready'});return true}
-      res.writeHead(200,{'content-type':'image/png','content-length':statSync(file).size,'cache-control':'no-store'})
-      if(req.method==='HEAD')res.end();else createReadStream(file).pipe(res)
-      return true
+      if(file){
+        res.writeHead(200,{'content-type':'image/png','content-length':statSync(file).size,'cache-control':'no-store'})
+        if(req.method==='HEAD')res.end();else createReadStream(file).pipe(res)
+        return true
+      }
+      if (storageConfigured()) {
+        const storedStatus = await downloadArtifactBytes(previewId, 'status.json')
+        const parsed = storedStatus ? JSON.parse(storedStatus.toString('utf8')) : null
+        const storedName = parsed?.directionImage?.file || parsed?.result?.files?.find((f) => f.endsWith('_hero.png'))
+        const imgBytes = storedName ? await downloadArtifactBytes(previewId, storedName) : null
+        if (imgBytes) {
+          res.writeHead(200, { 'content-type': 'image/png', 'content-length': imgBytes.length, 'cache-control': 'no-store' })
+          if (req.method === 'HEAD') res.end(); else res.end(imgBytes)
+          return true
+        }
+      }
+      json(res,404,{error:'Preview is not ready'});return true
     }
     const match = path.match(/^\/api\/villas\/([a-f0-9-]{36})(?:\/files\/([^/]+))?$/)
     if (!match || !UUID.test(match[1]) || !['GET', 'HEAD'].includes(req.method)) { json(res, 404, { error: 'Unknown villa endpoint' }); return true }
@@ -210,7 +256,32 @@ export async function handleVillaRequest(req, res, readJson) {
           }
           json(res, 200, publicJob(job)); return true
         }
-        catch { json(res, 404, { error: 'Generation no longer available' }); return true }
+        catch {
+          if (storageConfigured()) {
+            const stored = await downloadArtifactBytes(id, 'status.json')
+            if (stored) {
+              try {
+                job = JSON.parse(stored.toString('utf8'))
+                if (!match[2]) { json(res, 200, publicJob(job)); return true }
+                const wanted = match[2]
+                if (job.status === 'complete' && wanted === basename(wanted) && job.result?.files?.includes(wanted)) {
+                  const bytes = await downloadArtifactBytes(id, wanted)
+                  if (bytes) {
+                    res.writeHead(200, {
+                      'content-type': wanted.endsWith('.glb') ? 'model/gltf-binary' : wanted.endsWith('.png') ? 'image/png' : 'application/octet-stream',
+                      'content-length': bytes.length,
+                      'cache-control': 'public, max-age=31536000, immutable',
+                      ...(wanted.endsWith('.blend') ? { 'content-disposition': `attachment; filename="${wanted}"` } : {}),
+                    })
+                    if (req.method === 'HEAD') res.end(); else res.end(bytes)
+                    return true
+                  }
+                }
+              } catch { /* fall through to 404 */ }
+            }
+          }
+          json(res, 404, { error: 'Generation no longer available' }); return true
+        }
       }
     }
     if (!match[2]) { json(res, 200, publicJob(job)); return true }

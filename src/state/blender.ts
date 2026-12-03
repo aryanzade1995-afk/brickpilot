@@ -40,8 +40,22 @@ let polling = false
 const starting = new Set<string>()
 const active = (job: Job | null) => Boolean(job && !['complete', 'failed'].includes(job.status))
 async function readResponse(response: Response) {
-  const data = await response.json()
-  if (!response.ok) throw new Error(data.error || 'Generation service is unavailable')
+  let data: { error?: string } | null = null
+  if (typeof response.text === 'function') {
+    const raw = await response.text()
+    try {
+      data = raw ? (JSON.parse(raw) as { error?: string }) : null
+    } catch {
+      throw new Error(
+        response.ok
+          ? 'Invalid response from render service'
+          : `Render server is busy or restarting (HTTP ${response.status}). Please retry shortly.`,
+      )
+    }
+  } else {
+    data = (await response.json()) as { error?: string }
+  }
+  if (!response.ok) throw new Error(data?.error || `Generation service is unavailable (HTTP ${response.status})`)
   return data as Job
 }
 export const useBlender = create<State>()(persist((set, get) => {
@@ -303,7 +317,7 @@ export const useBlender = create<State>()(persist((set, get) => {
     const saved = persisted as Partial<State> | undefined
     const interrupted = saved?.job?.status === 'submitting' && !saved.job.id
     const previews = Object.fromEntries(Object.entries(saved?.previews ?? {}).filter(([key, p]) =>
-      typeof p?.planId === 'string' && Number.isSafeInteger(p.seed) && key === directionRenderKey(p.planId, p.seed))
+      typeof p?.planId === 'string' && Number.isSafeInteger(p.seed) && key === directionRenderKey(p.planId, p.seed) && p.status !== 'unavailable')
       .map(([key, p]): [string, Preview] => [key, !p.jobId && ['queued', 'generating', 'rendering'].includes(p.status)
         ? { ...p, status: 'failed', phase: 'Request interrupted', error: 'The preview request was interrupted before a job was created.' }
         : p]))

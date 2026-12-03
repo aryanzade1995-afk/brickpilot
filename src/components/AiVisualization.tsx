@@ -78,7 +78,14 @@ export function AiVisualization({ design }: { design: Design }) {
     </div>
     {!hasModel && <p className="mt-3 text-xs text-ink-dim">{translateUi("The Blender villa above is still being prepared. The visualization can be made once it is ready.")}</p>}
     {phase !== 'idle' && <TimedProgress key={phase} label={phase === 'capture' ? 'Capturing the model front view' : 'Generating the realistic front view'} expectedSeconds={phase === 'capture' ? 3 : 40} start={phase === 'capture' ? 10 : 18} />}
-    {message && <p role="status" className="mt-4 text-sm text-ink-dim">{translateUi(message)}</p>}
+    {message && (
+      <div role="status" className="mt-4 space-y-1 text-sm text-ink-dim">
+        <p>{translateUi(message)}</p>
+        <p className="text-xs">
+          {translateUi('Free photorealistic Cycles renders and the interactive Realistic house view are available directly in the 3D panel above.')}
+        </p>
+      </div>
+    )}
     <div className="mt-5 grid max-w-2xl gap-5">
       {(Object.keys(VILLA_VIEW_LABELS) as (keyof typeof VILLA_VIEW_LABELS)[]).map((view) => {
         const image = pair?.images.find((i) => i.view === view)

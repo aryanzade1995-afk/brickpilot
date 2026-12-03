@@ -228,12 +228,15 @@ function DirectionRender({ plan, planId, seed, label, elements }: { plan: Design
   const result = useBlender((s) => s.directionRenders[key])
   const preview = useBlender((s) => s.previews[key])
   const retryPreview=useBlender(s=>s.previewDirections)
+  const [brokenSrc, setBrokenSrc] = useState<string | null>(null)
+  const imgSrc = result?.files.hero ?? preview?.heroPreview
+  const showImage = Boolean(imgSrc && brokenSrc !== imgSrc)
   return <div className="house-preview border-b border-line relative group">
-    {result||preview?.heroPreview ? (
+    {showImage ? (
       <>
         <div className="absolute top-2 right-2 z-10 pointer-events-auto">
           <a
-            href={result?.files.hero??preview?.heroPreview}
+            href={imgSrc}
             download={`${label.toLowerCase().replace(/\s+/g, '-')}-hero.jpg`}
             className="flex items-center gap-1.5 border border-line bg-bg-raised/95 backdrop-blur-xs px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.08em] text-ink shadow-xs hover:border-accent hover:text-accent transition-colors"
             title={translateUi("Download 3D Render")}
@@ -243,16 +246,18 @@ function DirectionRender({ plan, planId, seed, label, elements }: { plan: Design
             <span className="text-[9px] text-ink-faint">.JPG</span>
           </a>
         </div>
-        <img src={result?.files.hero??preview?.heroPreview} alt={translateUi(`${label} — Blender render`)} className="aspect-[3/2] w-full object-cover" loading="lazy" decoding="async" />
+        <img src={imgSrc} onError={() => setBrokenSrc(imgSrc ?? null)} alt={translateUi(`${label} — Blender render`)} className="aspect-[3/2] w-full object-cover" loading="lazy" decoding="async" />
         {!result&&preview?.status!=='complete'&&<div className="absolute bottom-12 left-2 right-2 border border-line bg-bg/95 px-3 py-2"><RenderProgress progress={preview?.progress} label="Main view ready · finishing model files"/></div>}
       </>
     ) : (
       <div className="flex aspect-[3/2] w-full flex-col items-center justify-center bg-bg-inset p-6 text-center text-sm text-ink-dim" role="status">
-        {!preview || ['queued', 'generating', 'rendering'].includes(preview.status)
-          ? <div className="w-full"><RenderProgress progress={preview?.progress} label={preview?.phase || 'Building this villa in Blender…'} /></div>
-          : preview.status === 'unavailable' ? `3D render unavailable: ${preview.phase}`
-            : `The render stopped: ${preview.error ?? preview.phase}`}
-        {preview&&['failed','unavailable'].includes(preview.status)&&<button type="button" className="mt-3 min-h-11 border border-line px-4 py-2 text-sm text-ink hover:bg-bg" onClick={()=>void retryPreview([{plan,seed}],true)}>{translateUi('Retry this render')}</button>}
+        {brokenSrc && brokenSrc === imgSrc
+          ? translateUi('Preview expired or unavailable on server.')
+          : !preview || ['queued', 'generating', 'rendering'].includes(preview.status)
+            ? <div className="w-full"><RenderProgress progress={preview?.progress} label={preview?.phase || 'Building this villa in Blender…'} /></div>
+            : preview.status === 'unavailable' ? `3D render unavailable: ${preview.phase}`
+              : `The render stopped: ${preview.error ?? preview.phase}`}
+        {((brokenSrc && brokenSrc === imgSrc) || (preview&&['failed','unavailable'].includes(preview.status)))&&<button type="button" className="mt-3 min-h-11 border border-line px-4 py-2 text-sm text-ink hover:bg-bg" onClick={()=>{ setBrokenSrc(null); void retryPreview([{plan,seed}],true) }}>{translateUi('Retry this render')}</button>}
       </div>
     )}
     <p className="px-5 py-2.5 font-mono text-[0.65rem] uppercase tracking-[0.08em] text-ink-faint">{translateUi(result ? 'Visualisation · Blender · ' : '')}{translateUi(elements.join(' · '))}</p>

@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -347,6 +348,24 @@ FACES = {  # Blender camera Euler for looking along each world axis
 }
 
 
+def configure_cycles(scene, face_px, quality):
+    scene.render.engine = 'CYCLES'
+    scene.cycles.device = 'CPU'
+    scene.cycles.samples = 16 if quality == 'fast' else 48
+    scene.cycles.use_denoising = True
+    scene.cycles.use_adaptive_sampling = True
+    scene.cycles.adaptive_threshold = 0.04 if quality == 'fast' else 0.02
+    scene.cycles.max_bounces = 4
+    scene.render.resolution_x = scene.render.resolution_y = face_px
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = 'PNG'
+    scene.render.image_settings.color_mode = 'RGB'
+    scene.render.film_transparent = False
+    scene.view_settings.view_transform = 'AgX'
+    scene.view_settings.look = 'AgX - Punchy'
+    scene.view_settings.exposure = -0.15
+
+
 def configure_eevee(scene, face_px, quality):
     scene.render.engine = 'BLENDER_EEVEE_NEXT' if 'BLENDER_EEVEE_NEXT' in [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties['engine'].enum_items] else 'BLENDER_EEVEE'
     scene.render.resolution_x = scene.render.resolution_y = face_px
@@ -478,7 +497,10 @@ def main():
     fast = data.get('quality', 'fast') == 'fast'
     width, height = (2048, 1024) if fast else (4096, 2048)
     face_px = width // 4
-    configure_eevee(scene, face_px, data.get('quality', 'fast'))
+    if os.environ.get('BLENDER_HEADLESS_ENGINE', '').upper() == 'CYCLES' or os.environ.get('VILLA_HEADLESS_ENGINE', '').upper() == 'CYCLES':
+        configure_cycles(scene, face_px, data.get('quality', 'fast'))
+    else:
+        configure_eevee(scene, face_px, data.get('quality', 'fast'))
     if data.get('fallback'):
         for attr in ('use_raytracing', 'use_fast_gi'):
             if hasattr(scene.eevee, attr):
