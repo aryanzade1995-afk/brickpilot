@@ -222,6 +222,44 @@ async function callGemini(body) {
   return data
 }
 
+function softActionSummary(actions, language) {
+  if (!actions.length) {
+    if (language === 'hi') return 'मुझे यह साफ समझ नहीं आया—क्या आप कृपया फिर से कह सकते हैं या स्क्रीन पर चुन सकते हैं?'
+    if (language === 'mr') return 'मला ते नीट समजले नाही—कृपया पुन्हा सांगाल का किंवा स्क्रीनवर निवडाल का?'
+    return 'I did not quite catch that—could you say it once more or tap an option on screen?'
+  }
+  const names = new Set(actions.map((a) => a.name))
+  const proj = actions.find((a) => a.name === 'set_project_name')?.args?.name
+  if (language === 'hi') {
+    if (names.has('advance_brief_step')) return 'बहुत बढ़िया—आइए अगले कदम पर चलते हैं।'
+    return proj ? `बहुत प्यारा नाम है—मैंने ${proj} सहेज लिया है। आइए आगे देखें।` : 'जी बिल्कुल, मैंने आपकी पसंद सहेज ली है।'
+  }
+  if (language === 'mr') {
+    if (names.has('advance_brief_step')) return 'छान—चला पुढच्या टप्प्यावर जाऊया.'
+    return proj ? `खूप सुंदर नाव आहे—मी ${proj} नोंदवले आहे. चला पुढे पाहूया.` : 'नक्कीच, मी तुमची निवड नोंदवली आहे.'
+  }
+  if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'generate')) {
+    return 'Everything looks ready—let us bring your home concepts to life.'
+  }
+  if (proj && names.has('set_plot_size')) {
+    return `Lovely—I have named your home ${proj} and saved the plot size.`
+  }
+  if (proj) return `Lovely name—${proj} is set. Let us look at your site next.`
+  if (names.has('set_plot_size') && names.has('set_road_edges')) return 'Got it—plot size and road approach are saved nicely.'
+  if (names.has('set_plot_size')) return 'Lovely, I have updated your plot dimensions.'
+  if (names.has('set_road_edges')) return 'Noted gently—your main road approach is updated.'
+  if (names.has('set_facing') || names.has('set_climate')) return 'Saved—knowing orientation and climate keeps the home naturally comfortable.'
+  if (names.has('set_household')) return 'Thank you—tailoring the layout around your family feels right.'
+  if (names.has('set_vastu')) return 'Understood—I have updated your Vastu preference.'
+  if (names.has('set_levels')) return 'Saved nicely—storeys and ceiling height are updated.'
+  if (names.has('set_rooms')) return 'Got it—your room counts are updated.'
+  if (names.has('set_style')) return 'Wonderful choice—I love how that architectural character feels.'
+  if (names.has('set_entry')) return 'Lovely—your front entrance details are in place.'
+  if (names.has('set_solar')) return 'Noted—your rooftop solar preference is updated.'
+  if (names.has('navigate_workspace')) return 'Here you are—take a calm look around whenever you are ready.'
+  return 'Lovely, I have updated that for you.'
+}
+
 export async function handleCopilotRequest(req, res, readJson) {
   const send = (code, value) => {
     res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' })
@@ -229,7 +267,7 @@ export async function handleCopilotRequest(req, res, readJson) {
   }
 
   if (req.method === 'GET' && req.url === '/api/copilot/health') {
-    return send(200, { ok: true, configured: Boolean(KEY()), model: MODEL() })
+    return send(200, { ok: true, configured: Boolean(KEY()), model: MODEL(), persona: 'Meera' })
   }
 
   if (req.method === 'POST' && req.url === '/api/copilot/narrate') {
@@ -237,12 +275,12 @@ export async function handleCopilotRequest(req, res, readJson) {
       const { route = '/workspace', language = 'en', currentQuestion = '', stateSnapshot = {} } = await readJson(req, 1e6)
       const lang = LANG_NAME[language] || 'English'
       const prompt =
-        `You are BrickPilot's warm, friendly residential architect voice guide.\n` +
-        `Respond ONLY in ${lang} in 2 to 3 short, natural spoken sentences (no markdown, no bullet points).\n` +
+        `You are Meera, BrickPilot's gentle, calm female residential architect companion.\n` +
+        `Respond ONLY in ${lang} in 2 short, soft, reassuring spoken sentences (no markdown, no exclamation overload, no bullet points).\n` +
         `Current route: ${route}\n` +
         `Current guided question: ${currentQuestion}\n` +
         `Current project state: ${JSON.stringify(stateSnapshot)}\n` +
-        `Explain briefly what is on this screen right now and invite the user to answer or click.`
+        `Briefly explain what is on this screen in plain human words and softly invite the user to reply or tap.`
 
       const out = await callGemini({
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
@@ -250,7 +288,7 @@ export async function handleCopilotRequest(req, res, readJson) {
       })
       const speechText =
         out?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join(' ').trim() ||
-        'Here is your current workspace step. Tell me what you would like to set, or select an option on screen.'
+        'Take your time on this step—tell me what you would like to change, or tap any option on screen.'
       return send(200, { ok: true, speechText })
     } catch (error) {
       return send(500, { ok: false, error: String(error?.message || error) })
@@ -275,8 +313,9 @@ export async function handleCopilotRequest(req, res, readJson) {
 
       const lang = LANG_NAME[language] || 'English'
       const systemInstruction =
-        `You are BrickPilot's warm voice architect co-pilot guiding a homeowner 1 step at a time.\n` +
-        `Always reply in ${lang} in 1 to 2 warm, natural sentences (no markdown).\n` +
+        `You are Meera, BrickPilot's calm, warm female studio architect helping a homeowner step by step.\n` +
+        `Personality: gentle, reassuring, conversational, concise (1 to 2 soft spoken sentences, no markdown, no excessive exclamation marks).\n` +
+        `Always respond in ${lang}. Whenever you call tool function(s), ALSO include 1 to 2 warm spoken text sentences affirming what you noted and gently inviting the next thought.\n` +
         `Current route: ${route}\n` +
         `Current question being asked: ${currentQuestion}\n` +
         `Current state: ${JSON.stringify(stateSnapshot)}\n` +
@@ -292,7 +331,7 @@ export async function handleCopilotRequest(req, res, readJson) {
         systemInstruction: { parts: [{ text: systemInstruction }] },
         contents: [{ role: 'user', parts: userParts }],
         tools: [{ functionDeclarations: COPILOT_TOOLS }],
-        generationConfig: { temperature: 0.2, maxOutputTokens: 350 },
+        generationConfig: { temperature: 0.25, maxOutputTokens: 350 },
       })
 
       const parts = out?.candidates?.[0]?.content?.parts || []
@@ -304,10 +343,8 @@ export async function handleCopilotRequest(req, res, readJson) {
         .map((p) => p.text.trim())
         .join(' ')
 
-      if (!replyText && actions.length > 0) {
-        replyText = 'Got it! Updated your selection.'
-      } else if (!replyText) {
-        replyText = 'I did not quite catch that. Could you repeat or select an option on screen?'
+      if (!replyText) {
+        replyText = softActionSummary(actions, language)
       }
 
       return send(200, { ok: true, replyText, actions })

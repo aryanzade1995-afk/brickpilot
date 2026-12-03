@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -18,6 +20,11 @@ const {
   resolveNextQuestionIndex,
 } = await import('../src/lib/copilot/questionBank.ts')
 const { executeCopilotActions } = await import('../src/lib/copilot/actionExecutor.ts')
+const {
+  MEERA_POSE_SRC,
+  pickPreferredFemaleVoice,
+  resolveMeeraPose,
+} = await import('../src/lib/copilot/persona.ts')
 const { useStudio } = await import('../src/state/studio.ts')
 
 test('pickRandomVariation never repeats the immediately previous prompt', () => {
@@ -110,4 +117,25 @@ test('resolveNextQuestionIndex handles intra-step and multi-field voice answers'
     3,
   )
   assert.equal(BRIEF_QUESTIONS[afterNext].id, 'family-household')
+})
+
+test('Meera static poses resolve deterministically, files exist on disk, and soft female voice is chosen', () => {
+  assert.equal(resolveMeeraPose({ listening: true, busy: true, speaking: true, justConfirmed: true }), 'listening')
+  assert.equal(resolveMeeraPose({ listening: false, busy: true, speaking: true, justConfirmed: true }), 'thinking')
+  assert.equal(resolveMeeraPose({ listening: false, busy: false, speaking: true, justConfirmed: true }), 'speaking')
+  assert.equal(resolveMeeraPose({ listening: false, busy: false, speaking: false, justConfirmed: true }), 'smile')
+  assert.equal(resolveMeeraPose({ listening: false, busy: false, speaking: false, justConfirmed: false }), 'standing')
+
+  for (const src of Object.values(MEERA_POSE_SRC)) {
+    const file = resolve('public', src.slice(1))
+    assert.ok(existsSync(file), `missing sprite asset ${file}`)
+  }
+
+  const voices = [
+    { lang: 'en-US', name: 'Microsoft David' },
+    { lang: 'en-IN', name: 'Microsoft Neerja Online (Natural)' },
+    { lang: 'hi-IN', name: 'Microsoft Swara' },
+  ]
+  assert.equal(pickPreferredFemaleVoice(voices, 'en')?.name, 'Microsoft Neerja Online (Natural)')
+  assert.equal(pickPreferredFemaleVoice(voices, 'hi')?.name, 'Microsoft Swara')
 })
