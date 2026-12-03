@@ -9,6 +9,7 @@ import urllib.request
 from pathlib import Path
 
 import gradio as gr
+import spaces
 
 APP_DIR = Path(__file__).resolve().parent
 BLENDER_DIR = Path("/tmp/blender")
@@ -177,6 +178,7 @@ def render_blender(payload_json: str) -> str:
         return json.dumps({"ok": False, "error": f"Worker exception: {exc}"})
 
 
+@spaces.GPU
 def check_status():
     return f"Blender ready: {BLENDER_BIN.is_file()}"
 
