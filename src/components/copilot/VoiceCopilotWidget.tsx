@@ -190,7 +190,10 @@ export function VoiceCopilotWidget() {
 
   useEffect(() => {
     if (!isVisible || typeof window === 'undefined') return
-    for (const c of Object.values(CHARACTERS)) {
+    for (const slot of CHARACTER_ROSTER) {
+      if (!slot.available) continue
+      const c = CHARACTERS[slot.id]
+      if (!c) continue
       const img = new Image()
       img.src = c.fullBodySrc
     }
@@ -271,14 +274,15 @@ export function VoiceCopilotWidget() {
   )
 
   const speak = useCallback(
-    (text: string, targetEmotion: CopilotEmotion = 'warm', actionChips?: string[]) => {
+    (text: string, targetEmotion: CopilotEmotion = 'warm', actionChips?: string[], overrideCharacterId?: string) => {
       stopSpeech()
       const mySeq = speechSeqRef.current
+      const activeCharId = overrideCharacterId || character.id
       setEmotion(targetEmotion)
       pushTurn({ role: 'assistant', text, emotion: targetEmotion, chips: actionChips })
       if (muted || typeof window === 'undefined') return
 
-      const cacheKey = `${character.id}|${language}|${targetEmotion}|${text}`
+      const cacheKey = `${activeCharId}|${language}|${targetEmotion}|${text}`
       const playAudioUrl = (audioUrl: string) => {
         if (mySeq !== speechSeqRef.current) return
         const audio = unlockedAudioRef.current || new Audio()
@@ -334,7 +338,7 @@ export function VoiceCopilotWidget() {
               text,
               emotion: targetEmotion,
               language,
-              characterId: character.id,
+              characterId: activeCharId,
             }),
             signal: controller.signal,
           })
@@ -755,25 +759,26 @@ export function VoiceCopilotWidget() {
               <div
                 role="menu"
                 aria-label="Choose anime studio companion"
-                className="absolute right-0 top-full mt-1.5 z-50 w-56 rounded-lg border border-line-strong bg-bg-raised p-1.5 shadow-xl space-y-0.5"
+                className="absolute right-0 top-full mt-1.5 z-50 w-60 rounded-lg border border-line-strong bg-bg-raised p-1.5 shadow-xl space-y-0.5"
               >
                 {CHARACTER_ROSTER.map((slot) => {
                   const active = slot.id === character.id
+                  const profile = CHARACTERS[slot.id]
                   return (
                     <button
                       key={slot.id}
                       type="button"
                       disabled={!slot.available}
                       onClick={() => {
-                        if (!slot.available) return
+                        if (!slot.available || !profile) return
                         unlockAudio()
+                        setError('')
                         setCharacterId(slot.id)
                         setMenuOpen(false)
-                        const chosen = CHARACTERS[slot.id as keyof typeof CHARACTERS]
-                        if (chosen) speak(chosen.greeting, 'excited')
+                        speak(profile.greeting, slot.id === 'riya' ? 'teasing' : 'excited', undefined, slot.id)
                       }}
                       className={cx(
-                        'w-full flex items-center justify-between gap-2 rounded px-2.5 py-1.5 text-left text-xs transition-colors',
+                        'w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors',
                         active
                           ? 'bg-ink text-white'
                           : slot.available
@@ -781,10 +786,23 @@ export function VoiceCopilotWidget() {
                             : 'text-ink-faint opacity-60 cursor-not-allowed',
                       )}
                     >
-                      <span className="min-w-0 truncate">
-                        <span className="font-semibold">{slot.name}</span>
-                        <span className={cx('block text-[0.62rem] truncate', active ? 'text-white/80' : 'text-ink-dim')}>
-                          {slot.tagline}
+                      <span className="flex items-center gap-2 min-w-0">
+                        {slot.available && profile ? (
+                          <img
+                            src={profile.fullBodySrc}
+                            alt=""
+                            className="h-7 w-7 rounded-full object-cover object-[50%_12%] border border-line bg-bg-inset flex-none"
+                          />
+                        ) : (
+                          <span className="h-7 w-7 rounded-full border border-line bg-bg-inset flex items-center justify-center text-[0.65rem] font-semibold flex-none">
+                            {slot.name[0]}
+                          </span>
+                        )}
+                        <span className="min-w-0 truncate">
+                          <span className="font-semibold">{slot.name}</span>
+                          <span className={cx('block text-[0.62rem] truncate', active ? 'text-white/80' : 'text-ink-dim')}>
+                            {slot.tagline}
+                          </span>
                         </span>
                       </span>
                       <span className="font-mono text-[0.6rem] uppercase flex-none">
@@ -799,10 +817,26 @@ export function VoiceCopilotWidget() {
 
           {/* Full-Body Character Figure (Pure Voice Presence, Zero Cloud Box) */}
           <div className="relative flex flex-col items-center">
+            {reaction.mark && (
+              <span
+                aria-hidden="true"
+                className={cx(
+                  'pointer-events-none absolute -top-1 left-0 z-10 rounded-full border px-1.5 py-0.5 font-mono text-[0.66rem] font-bold shadow-sm transition-all duration-200',
+                  activeState === 'dramatic' || activeState === 'confused'
+                    ? 'border-accent bg-accent text-white'
+                    : 'border-line-strong bg-bg-raised/95 text-ink',
+                )}
+              >
+                {reaction.mark}
+              </span>
+            )}
             <img
               src={character.fullBodySrc}
               alt={`${character.name} full-body anime studio companion`}
-              className="h-[136px] sm:h-[164px] w-auto object-contain select-none drop-shadow-md pointer-events-none"
+              className={cx(
+                'h-[136px] sm:h-[164px] w-auto object-contain select-none drop-shadow-md pointer-events-none transition-transform duration-300 ease-out origin-bottom',
+                reaction.poseClass,
+              )}
             />
 
             {/* Compact Voice & Action Dock right under her feet */}

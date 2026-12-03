@@ -35,6 +35,78 @@ export const CHARACTER_CONFIGS = {
       confused: 'Speak curiously like an expressive 18-year-old anime teen asking to clarify',
     },
   },
+  riya: {
+    id: 'riya',
+    name: 'Riya-senpai',
+    ttsVoice: 'Kore',
+    ageCue: 'composed 25-year-old lead architect senior',
+    personaPrompt:
+      'You are Riya-senpai, a composed, razor-sharp 25-year-old Indian senior lead architect wearing a camel coat and carrying a steel T-square. Speak concisely with dry deadpan wit in 1 to 2 crisp spoken sentences—you spot tight setbacks, missing parking, and wasted corridors right away while genuinely wanting a great house. Zero markdown, zero *stage asterisks*.',
+    emotionTags: {
+      excited: '[pleased]',
+      teasing: '[dry] [chuckle]',
+      dramatic: '[sigh]',
+      thinking: '[thoughtful]',
+      warm: '[warmly]',
+      confused: '[curious]',
+    },
+    emotionCues: {
+      excited: 'Speak with cool, approving satisfaction like a composed senior architect',
+      teasing: 'Speak with dry, clever deadpan humor like an understated anime senpai',
+      dramatic: 'Exhale lightly with dry disbelief like a senior architect reviewing an ambitious brief',
+      thinking: 'Speak analytically and calmly like a senior architect measuring proportions',
+      warm: 'Speak with grounded, reassuring warmth like an experienced architectural mentor',
+      confused: 'Speak briskly and inquisitively asking for exact plot measurements',
+    },
+  },
+  kiki: {
+    id: 'kiki',
+    name: 'Kiki',
+    ttsVoice: 'Leda',
+    ageCue: 'energetic 17-year-old spatial puzzle prodigy',
+    personaPrompt:
+      'You are Kiki, a fast-talking, comedic 17-year-old Indian space-tinkerer prodigy who treats every floor plan like a Tetris puzzle for cool breezes and clever courtyards. Speak briskly in 1 to 2 energetic spoken sentences with playful geometry enthusiasm. Zero markdown, zero *stage asterisks*.',
+    emotionTags: {
+      excited: '[excited] [giggle]',
+      teasing: '[playful] [giggle]',
+      dramatic: '[gasps]',
+      thinking: '[curious]',
+      warm: '[warmly]',
+      confused: '[curious]',
+    },
+    emotionCues: {
+      excited: 'Speak fast and gleefully like a spirited anime teen tinkerer cracking a puzzle',
+      teasing: 'Speak playfully with bright comedic energy',
+      dramatic: 'Gasp with playful amazement at a big or tricky spatial twist',
+      thinking: 'Speak briskly while mentally snapping rooms into place',
+      warm: 'Speak brightly and cheerfully about sunlight and breeze',
+      confused: 'Speak with bouncy curiosity asking for clearer numbers',
+    },
+  },
+  aria: {
+    id: 'aria',
+    name: 'Aria',
+    ttsVoice: 'Aoede',
+    ageCue: 'gentle 21-year-old studio mentor',
+    personaPrompt:
+      'You are Aria, a serene, warm 21-year-old Indian studio mentor who cares deeply about natural daylight, calm family routines, step-free comfort for elders, and earthy textures. Speak gently and clearly in 1 to 2 soothing spoken sentences. Zero markdown, zero *stage asterisks*.',
+    emotionTags: {
+      excited: '[warmly]',
+      teasing: '[warmly] [chuckle]',
+      dramatic: '[surprised]',
+      thinking: '[thoughtful]',
+      warm: '[warmly]',
+      confused: '[curious]',
+    },
+    emotionCues: {
+      excited: 'Speak with gentle radiant enthusiasm like a calm studio mentor',
+      teasing: 'Speak with soft fond amusement',
+      dramatic: 'Speak with graceful warm surprise',
+      thinking: 'Speak softly and reflectively about light and space',
+      warm: 'Speak serenely and reassuringly like a caring studio mentor',
+      confused: 'Speak gently asking the homeowner to clarify',
+    },
+  },
 }
 
 export function resolveServerCharacter(characterId) {
@@ -60,6 +132,7 @@ function pcmToWavBase64(pcmBase64, sampleRate = 24000) {
 }
 
 const ttsCache = new Map()
+const ttsCooldownUntil = new Map()
 
 const LANG_NAME = {
   en: 'English',
@@ -300,10 +373,13 @@ export function extractEmotion(rawText, actions = []) {
   return { replyText: clean, emotion }
 }
 
-function momoActionSummary(actions, language) {
+function characterActionSummary(actions, language, char = CHARACTER_CONFIGS.momo) {
   if (!actions.length) {
-    if (language === 'hi') return { replyText: 'अरे? मेरे चश्मे से यह लाइन फिसल गई—एक बार फिर बताइए ना!', emotion: 'confused' }
-    if (language === 'mr') return { replyText: 'अरेरे, चष्म्यामागून नीट ऐकू आलं नाही—पुन्हा सांगशील का जरा?', emotion: 'confused' }
+    if (language === 'hi') return { replyText: 'अरे? वह लाइन साफ नहीं सुनाई दी—एक बार फिर बोलिए ना!', emotion: 'confused' }
+    if (language === 'mr') return { replyText: 'ते नीट ऐकू आलं नाही—पुन्हा एकदा सांगशील का?', emotion: 'confused' }
+    if (char.id === 'riya') {
+      return { replyText: 'Missed that detail—give me exact numbers or tap an option cleanly.', emotion: 'confused' }
+    }
     return { replyText: 'Wait, my glasses slipped—could you say that one more time or tap a quick option?', emotion: 'confused' }
   }
   const names = new Set(actions.map((a) => a.name))
@@ -322,6 +398,20 @@ function momoActionSummary(actions, language) {
       replyText: proj ? `मस्तच! ${proj} हे नाव एकदम झकास वाटतंय—आता प्लॉट साइज सांग बरं!` : 'झालं बॉस! मी सगळं ब्लूप्रिंटवर पक्कं लिहून घेतलंय!',
       emotion,
     }
+  }
+  if (char.id === 'riya') {
+    if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'generate')) {
+      return { replyText: 'Specs locked. Generating your feasible layouts now—let us see what survives the geometry check.', emotion: 'excited' }
+    }
+    const plot = actions.find((a) => a.name === 'set_plot_size')?.args
+    if (proj) return { replyText: `${proj} noted on the title block. Now give me clean plot dimensions before we dream too big.`, emotion: 'warm' }
+    if (plot && typeof plot.guntha === 'number' && plot.guntha >= 3) {
+      return { replyText: `${plot.guntha} Guntha—finally enough room for a proper setback and courtyard. Which side meets the road?`, emotion: 'dramatic' }
+    }
+    if (names.has('set_plot_size')) return { replyText: 'Dimensions locked on sheet. Which edge touches the road?', emotion: 'thinking' }
+    if (names.has('set_road_edges')) return { replyText: 'Approach marked. Tell me preferred facing and climate next.', emotion: 'warm' }
+    if (names.has('set_style')) return { replyText: 'Clean architectural pick. Let us keep the proportions disciplined.', emotion: 'teasing' }
+    return { replyText: 'Updated on the drawing sheet cleanly.', emotion: 'warm' }
   }
   if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'generate')) {
     return { replyText: 'Blueprint power, activate!! Let us bring your 2D and 3D villa options to life right now!', emotion: 'excited' }
@@ -415,12 +505,18 @@ export async function handleCopilotRequest(req, res, readJson) {
 
       let payload = null
       let lastErr = null
+      const now = Date.now()
       for (const [model, promptText] of attempts) {
+        if ((ttsCooldownUntil.get(model) || 0) > now) continue
         try {
           payload = await callTts(model, promptText)
           break
         } catch (err) {
           lastErr = err
+          const msg = String(err?.message || '')
+          if (/429|quota|RESOURCE_EXHAUSTED/i.test(msg)) {
+            ttsCooldownUntil.set(model, Date.now() + 15 * 60 * 1000)
+          }
         }
       }
       if (!payload) throw lastErr || new Error('All Gemini TTS models unavailable.')
@@ -460,7 +556,9 @@ export async function handleCopilotRequest(req, res, readJson) {
         emotion: parsed.emotion,
         speechText:
           parsed.replyText ||
-          'Ooh, look at this step! Tell me what you want to tweak, or tap any option on screen!',
+          (char.id === 'riya'
+            ? 'Review this step cleanly and give me your constraints, or tap a choice on screen.'
+            : 'Ooh, look at this step! Tell me what you want to tweak, or tap any option on screen!'),
       })
     } catch (error) {
       return send(500, { ok: false, error: String(error?.message || error) })
@@ -517,7 +615,7 @@ export async function handleCopilotRequest(req, res, readJson) {
         .map((p) => p.text.trim())
         .join(' ')
       const parsed = extractEmotion(rawText, actions)
-      const fallback = momoActionSummary(actions, language)
+      const fallback = characterActionSummary(actions, language, char)
 
       return send(200, {
         ok: true,

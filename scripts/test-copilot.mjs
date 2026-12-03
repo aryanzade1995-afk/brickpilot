@@ -122,15 +122,18 @@ test('resolveNextQuestionIndex handles intra-step and multi-field voice answers'
   assert.equal(BRIEF_QUESTIONS[afterNext].id, 'family-household')
 })
 
-test('Momo companion states resolve deterministically, sprite asset exists, emotions parse, and female voice picks properly', () => {
+test('All characters have distinct voices, expression metadata, and backed sprite assets', () => {
   assert.equal(resolveCompanionState({ listening: true, busy: true, speaking: true, emotion: 'excited', justConfirmed: true }), 'listening')
   assert.equal(resolveCompanionState({ listening: false, busy: true, speaking: true, emotion: 'excited', justConfirmed: true }), 'thinking')
   assert.equal(resolveCompanionState({ listening: false, busy: false, speaking: true, emotion: 'dramatic', justConfirmed: false }), 'dramatic')
   assert.equal(resolveCompanionState({ listening: false, busy: false, speaking: false, emotion: 'teasing', justConfirmed: true }), 'teasing')
   assert.equal(resolveCompanionState({ listening: false, busy: false, speaking: false, emotion: 'excited', justConfirmed: false }), 'standing')
 
-  const file = resolve('public', CHARACTERS.momo.fullBodySrc.slice(1))
-  assert.ok(existsSync(file), `missing sprite asset ${file}`)
+  for (const slot of CHARACTER_ROSTER) {
+    if (!slot.available) continue
+    const file = resolve('public', CHARACTERS[slot.id].fullBodySrc.slice(1))
+    assert.ok(existsSync(file), `missing sprite asset ${file}`)
+  }
 
   const parsed = extractEmotion('[emotion:dramatic] Wait—four whole Guntha?!')
   assert.equal(parsed.emotion, 'dramatic')
@@ -145,9 +148,18 @@ test('Momo companion states resolve deterministically, sprite asset exists, emot
   assert.equal(pickPreferredFemaleVoice(voices, 'hi')?.name, 'Microsoft Swara')
 
   assert.equal(resolveServerCharacter('momo').ttsVoice, 'Zephyr')
+  assert.equal(resolveServerCharacter('riya').ttsVoice, 'Kore')
+  assert.equal(resolveServerCharacter('kiki').ttsVoice, 'Leda')
+  assert.equal(resolveServerCharacter('aria').ttsVoice, 'Aoede')
   assert.equal(resolveServerCharacter('momo').emotionTags.dramatic, '[gasps]')
+  assert.equal(resolveServerCharacter('riya').emotionTags.teasing, '[dry] [chuckle]')
   assert.equal(resolveServerCharacter('unknown').id, 'momo')
-  assert.ok(CHARACTER_ROSTER.length >= 4 && CHARACTER_ROSTER.some((c) => c.id === 'momo' && c.available))
+  assert.ok(CHARACTER_ROSTER.some((c) => c.id === 'momo' && c.available))
+  assert.ok(CHARACTER_ROSTER.some((c) => c.id === 'riya' && c.available))
+  assert.ok(CHARACTERS.riya.reactions.teasing.mark.length > 0)
+  useCopilotUi.getState().setCharacterId('riya')
+  assert.equal(useCopilotUi.getState().characterId, 'riya')
+  useCopilotUi.getState().setCharacterId('momo')
   useCopilotUi.getState().setOpen(true)
   assert.equal(useCopilotUi.getState().open, true)
   useCopilotUi.getState().setOpen(false)
