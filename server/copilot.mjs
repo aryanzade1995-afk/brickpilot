@@ -10,17 +10,27 @@ const ENDPOINT = (key, model = MODEL()) =>
 
 export const COPILOT_EMOTIONS = ['excited', 'teasing', 'dramatic', 'thinking', 'warm', 'confused']
 
-const TTS_VOICE_BY_CHARACTER = {
-  momo: 'Leda',
+export const CHARACTER_CONFIGS = {
+  momo: {
+    id: 'momo',
+    name: 'Momo',
+    ttsVoice: 'Zephyr',
+    ageCue: 'lively 18-year-old anime teen girl studio intern',
+    personaPrompt:
+      'You are Momo, a witty, bright 18-year-old Indian anime teen girl studio intern with round glasses and a giant blueprint roll. Speak like a fun late-teen anime friend (1 to 2 crisp spoken sentences, lighthearted jokes, zero markdown, zero *stage asterisks*).',
+    emotionCues: {
+      excited: 'Speak enthusiastically like an upbeat 18-year-old anime teen girl with bright happy energy',
+      teasing: 'Speak playfully like a witty 18-year-old anime teen friend giving a cheeky grin',
+      dramatic: 'Speak with lighthearted exaggerated shock like an expressive 18-year-old anime teen',
+      thinking: 'Speak smoothly and thoughtfully like an expressive 18-year-old anime teen pondering an idea',
+      warm: 'Speak warmly and naturally like a kind, bright 18-year-old anime teen studio buddy',
+      confused: 'Speak curiously like an expressive 18-year-old anime teen asking to clarify',
+    },
+  },
 }
 
-const TTS_EMOTION_CUE = {
-  excited: 'Speak softly and sweetly like a cheerful teenage anime girl with bright happy excitement',
-  teasing: 'Speak in a light, playful, gently giggling teenage anime girl voice',
-  dramatic: 'Speak like a cute, surprised teenage anime girl with soft comic gasp energy',
-  thinking: 'Speak softly and gently like a curious teenage anime girl thinking aloud',
-  warm: 'Speak warmly, sweetly, and gently like a kind teenage anime studio buddy',
-  confused: 'Speak softly and innocently like a puzzled teenage anime girl asking nicely',
+export function resolveServerCharacter(characterId) {
+  return CHARACTER_CONFIGS[characterId] || CHARACTER_CONFIGS.momo
 }
 
 function pcmToWavBase64(pcmBase64, sampleRate = 24000) {
@@ -343,7 +353,8 @@ export async function handleCopilotRequest(req, res, readJson) {
       configured: Boolean(KEY()),
       model: MODEL(),
       ttsModel: TTS_MODEL(),
-      persona: 'Momo',
+      persona: CHARACTER_CONFIGS.momo.name,
+      characters: Object.keys(CHARACTER_CONFIGS),
     })
   }
 
@@ -353,13 +364,13 @@ export async function handleCopilotRequest(req, res, readJson) {
       const cleanText = String(text || '').trim().slice(0, 600)
       if (!cleanText) return send(400, { ok: false, error: 'Text is required for speech.' })
       const safeEmotion = COPILOT_EMOTIONS.includes(emotion) ? emotion : 'warm'
-      const safeChar = characterId in TTS_VOICE_BY_CHARACTER ? characterId : 'momo'
-      const voiceName = process.env.COPILOT_TTS_VOICE || TTS_VOICE_BY_CHARACTER[safeChar]
-      const cacheKey = `${safeChar}|${language}|${safeEmotion}|${cleanText}`
+      const char = resolveServerCharacter(characterId)
+      const voiceName = process.env.COPILOT_TTS_VOICE || char.ttsVoice
+      const cacheKey = `${char.id}|${voiceName}|${language}|${safeEmotion}|${cleanText}`
       if (ttsCache.has(cacheKey)) {
         return send(200, { ok: true, cached: true, ...ttsCache.get(cacheKey) })
       }
-      const cue = TTS_EMOTION_CUE[safeEmotion] || TTS_EMOTION_CUE.warm
+      const cue = char.emotionCues[safeEmotion] || char.emotionCues.warm
       const primaryModel = TTS_MODEL()
       const callTts = async (model, promptText) => {
         const out = await callGemini(
@@ -408,12 +419,13 @@ export async function handleCopilotRequest(req, res, readJson) {
 
   if (req.method === 'POST' && req.url === '/api/copilot/narrate') {
     try {
-      const { route = '/workspace', language = 'en', currentQuestion = '', stateSnapshot = {} } = await readJson(req, 1e6)
+      const { route = '/workspace', language = 'en', currentQuestion = '', stateSnapshot = {}, characterId = 'momo' } = await readJson(req, 1e6)
       const lang = LANG_NAME[language] || 'English'
+      const char = resolveServerCharacter(characterId)
       const prompt =
-        `You are Momo, BrickPilot's funny, bubbly Indian anime residential studio architect intern wearing round glasses and holding a giant blueprint roll.\n` +
+        `${char.personaPrompt}\n` +
         `Start your response with EXACTLY one emotion tag from [emotion:excited], [emotion:teasing], [emotion:dramatic], [emotion:thinking], or [emotion:warm].\n` +
-        `Then respond ONLY in ${lang} in 2 short, cheerful, playful spoken sentences (zero markdown, no asterisks/stage directions).\n` +
+        `Then respond ONLY in ${lang} in 2 short, cheerful spoken sentences (zero markdown, no asterisks/stage directions).\n` +
         `Current route: ${route}\n` +
         `Current guided question: ${currentQuestion}\n` +
         `Current project state: ${JSON.stringify(stateSnapshot)}\n` +
@@ -447,6 +459,7 @@ export async function handleCopilotRequest(req, res, readJson) {
         language = 'en',
         currentQuestion = '',
         stateSnapshot = {},
+        characterId = 'momo',
       } = await readJson(req, 6e6)
 
       if (!String(transcript).trim() && !audioBase64) {
@@ -454,10 +467,10 @@ export async function handleCopilotRequest(req, res, readJson) {
       }
 
       const lang = LANG_NAME[language] || 'English'
+      const char = resolveServerCharacter(characterId)
       const systemInstruction =
-        `You are Momo, BrickPilot's funny, enthusiastic young Indian anime architect intern with round glasses and a giant blueprint roll.\n` +
-        `Personality: upbeat, witty, lightly comedic anime sidekick energy (1 to 2 crisp spoken sentences, zero markdown, zero *stage asterisks*).\n` +
-        `Always start your spoken text reply with ONE tag from [emotion:excited], [emotion:teasing], [emotion:dramatic], [emotion:thinking], [emotion:warm], or [emotion:confused], matching your joke/reaction.\n` +
+        `${char.personaPrompt}\n` +
+        `Always start your spoken text reply with ONE tag from [emotion:excited], [emotion:teasing], [emotion:dramatic], [emotion:thinking], [emotion:warm], or [emotion:confused], matching your reaction.\n` +
         `Respond in ${lang}. Whenever you call tool function(s), ALSO include 1 to 2 playful spoken sentences reacting to what the user chose and nudging the next step.\n` +
         `Current route: ${route}\n` +
         `Current question being asked: ${currentQuestion}\n` +

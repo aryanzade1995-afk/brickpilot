@@ -22,10 +22,12 @@ const {
 const { executeCopilotActions } = await import('../src/lib/copilot/actionExecutor.ts')
 const {
   CHARACTERS,
+  CHARACTER_ROSTER,
   pickPreferredFemaleVoice,
   resolveCompanionState,
+  useCopilotUi,
 } = await import('../src/lib/copilot/persona.ts')
-const { extractEmotion } = await import('../server/copilot.mjs')
+const { extractEmotion, resolveServerCharacter } = await import('../server/copilot.mjs')
 const { useStudio } = await import('../src/state/studio.ts')
 
 test('pickRandomVariation never repeats the immediately previous prompt', () => {
@@ -141,4 +143,11 @@ test('Momo companion states resolve deterministically, sprite asset exists, emot
   ]
   assert.equal(pickPreferredFemaleVoice(voices, 'en')?.name, 'Microsoft Neerja Online (Natural)')
   assert.equal(pickPreferredFemaleVoice(voices, 'hi')?.name, 'Microsoft Swara')
+
+  assert.equal(resolveServerCharacter('momo').ttsVoice, 'Zephyr')
+  assert.equal(resolveServerCharacter('unknown').id, 'momo')
+  assert.ok(CHARACTER_ROSTER.length >= 4 && CHARACTER_ROSTER.some((c) => c.id === 'momo' && c.available))
+  useCopilotUi.getState().setOpen(true)
+  assert.equal(useCopilotUi.getState().open, true)
+  useCopilotUi.getState().setOpen(false)
 })
