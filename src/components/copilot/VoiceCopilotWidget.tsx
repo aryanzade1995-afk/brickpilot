@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { Mic, MicOff, Volume2, VolumeX, SkipForward, Send, X } from 'lucide-react'
+import { Mic, MicOff, Volume2, VolumeX, SkipForward, Send, X, ArrowLeftRight } from 'lucide-react'
 import { useStudio } from '@/state/studio.ts'
 import { useLanguage } from '@/lib/i18n/index.ts'
 import {
@@ -34,6 +34,14 @@ interface SpeechRecognitionLike {
   stop: () => void
 }
 
+interface ChatTurn {
+  id: string
+  role: 'user' | 'momo'
+  text: string
+  emotion?: CopilotEmotion
+  chips?: string[]
+}
+
 const SPEECH_LANG: Record<string, string> = {
   en: 'en-IN',
   hi: 'hi-IN',
@@ -55,6 +63,7 @@ export function VoiceCopilotWidget() {
   const sub = Number(searchParams.get('sub') ?? 0) || 0
 
   const [open, setOpen] = useState(false)
+  const [dockSide, setDockSide] = useState<'right' | 'left'>('right')
   const [guidedActive, setGuidedActive] = useState(false)
   const [muted, setMuted] = useState(false)
   const [listening, setListening] = useState(false)
@@ -64,8 +73,7 @@ export function VoiceCopilotWidget() {
   const [justConfirmed, setJustConfirmed] = useState(false)
   const [interimText, setInterimText] = useState('')
   const [textInput, setTextInput] = useState('')
-  const [caption, setCaption] = useState(character.greeting)
-  const [chips, setChips] = useState<string[]>([])
+  const [history, setHistory] = useState<ChatTurn[]>([])
   const [error, setError] = useState('')
   const [questionIndex, setQuestionIndex] = useState(0)
 
@@ -75,11 +83,15 @@ export function VoiceCopilotWidget() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const mediaChunksRef = useRef<Blob[]>([])
   const skipWatcherRef = useRef(false)
+  const suppressNextPromptRef = useRef(false)
+  const hasOpenedOnceRef = useRef(false)
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const latestTranscriptRef = useRef('')
   const ttsAbortRef = useRef<AbortController | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
+  const speechSeqRef = useRef(0)
   const clientAudioCacheRef = useRef<Map<string, string>>(new Map())
+  const threadEndRef = useRef<HTMLDivElement | null>(null)
 
   const activeState = useMemo(
     () => resolveCompanionState({ listening, busy, speaking, emotion, justConfirmed }),
@@ -87,12 +99,35 @@ export function VoiceCopilotWidget() {
   )
   const reaction = character.reactions[activeState]
 
+  const latestMomoTurn = useMemo<ChatTurn>(() => {
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (history[i].role === 'momo') return history[i]
+    }
+    return { id: 'fallback', role: 'momo', text: character.greeting, emotion: 'excited' }
+  }, [history, character.greeting])
+
+  const olderHistory = useMemo(() => {
+    const idx = history.lastIndexOf(latestMomoTurn)
+    return (idx > 0 ? history.slice(0, idx) : []).slice(-4)
+  }, [history, latestMomoTurn])
+
+  useEffect(() => {
+    threadEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' })
+  }, [history.length])
+
+  const pushTurn = useCallback((turn: Omit<ChatTurn, 'id'>) => {
+    setHistory((prev) => [...prev.slice(-11), { ...turn, id: `${Date.now()}-${Math.random()}` }])
+  }, [])
+
   const stopSpeech = useCallback(() => {
+    speechSeqRef.current += 1
     if (ttsAbortRef.current) {
       ttsAbortRef.current.abort()
       ttsAbortRef.current = null
     }
     if (audioRef.current) {
+      audioRef.current.onended = null
+      audioRef.current.onerror = null
       audioRef.current.pause()
       audioRef.current.src = ''
       audioRef.current = null
@@ -153,9 +188,8 @@ export function VoiceCopilotWidget() {
   }, [pathname, step, sub, questionIndex])
 
   const speakBrowserFallback = useCallback(
-    (text: string, targetEmotion: CopilotEmotion) => {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-        setSpeaking(false)
+    (text: string, targetEmotion: CopilotEmotion, seq: number) => {
+      if (seq !== speechSeqRef.current || typeof window === 'undefined' || !('speechSynthesis' in window)) {
         return
       }
       try {
@@ -167,38 +201,53 @@ export function VoiceCopilotWidget() {
         const meta = character.reactions[targetEmotion] || character.reactions.warm
         utter.rate = meta.rate
         utter.pitch = meta.pitch
-        utter.onstart = () => setSpeaking(true)
-        utter.onend = () => setSpeaking(false)
-        utter.onerror = () => setSpeaking(false)
+        utter.onstart = () => {
+          if (seq === speechSeqRef.current) setSpeaking(true)
+        }
+        utter.onend = () => {
+          if (seq === speechSeqRef.current) setSpeaking(false)
+        }
+        utter.onerror = () => {
+          if (seq === speechSeqRef.current) setSpeaking(false)
+        }
         setSpeaking(true)
         window.speechSynthesis.speak(utter)
       } catch {
-        setSpeaking(false)
+        if (seq === speechSeqRef.current) setSpeaking(false)
       }
     },
     [language, character.reactions],
   )
 
   const speak = useCallback(
-    (text: string, targetEmotion: CopilotEmotion = 'warm') => {
-      setCaption(text)
-      setEmotion(targetEmotion)
+    (text: string, targetEmotion: CopilotEmotion = 'warm', actionChips?: string[]) => {
       stopSpeech()
+      const mySeq = speechSeqRef.current
+      setEmotion(targetEmotion)
+      pushTurn({ role: 'momo', text, emotion: targetEmotion, chips: actionChips })
       if (muted || typeof window === 'undefined') return
 
       const cacheKey = `${character.id}|${language}|${targetEmotion}|${text}`
       const playAudioDataUrl = (dataUrl: string) => {
+        if (mySeq !== speechSeqRef.current) return
         const audio = new Audio(dataUrl)
         audioRef.current = audio
-        audio.onended = () => setSpeaking(false)
+        audio.onended = () => {
+          if (mySeq === speechSeqRef.current) setSpeaking(false)
+        }
         audio.onerror = () => {
+          if (mySeq !== speechSeqRef.current) return
           setSpeaking(false)
-          speakBrowserFallback(text, targetEmotion)
+          speakBrowserFallback(text, targetEmotion, mySeq)
         }
         setSpeaking(true)
-        void audio.play().catch(() => {
+        void audio.play().catch((err: Error) => {
+          if (mySeq !== speechSeqRef.current) return
           setSpeaking(false)
-          speakBrowserFallback(text, targetEmotion)
+          // Only fall back to browser TTS on decode/network errors, never double-speak on AbortError/NotAllowedError
+          if (err?.name !== 'AbortError' && err?.name !== 'NotAllowedError') {
+            speakBrowserFallback(text, targetEmotion, mySeq)
+          }
         })
       }
 
@@ -224,10 +273,10 @@ export function VoiceCopilotWidget() {
             signal: controller.signal,
           })
           const data = await res.json().catch(() => ({}))
+          if (mySeq !== speechSeqRef.current || controller.signal.aborted) return
           if (!res.ok || !data?.ok || !data?.audioBase64) {
             throw new Error(data?.error || 'TTS unavailable')
           }
-          if (controller.signal.aborted) return
           const mime = String(data.mimeType || 'audio/wav')
           const dataUrl = `data:${mime};base64,${data.audioBase64}`
           if (clientAudioCacheRef.current.size >= 30) {
@@ -237,12 +286,12 @@ export function VoiceCopilotWidget() {
           clientAudioCacheRef.current.set(cacheKey, dataUrl)
           playAudioDataUrl(dataUrl)
         } catch (err) {
-          if ((err as Error)?.name === 'AbortError' || controller.signal.aborted) return
-          speakBrowserFallback(text, targetEmotion)
+          if (mySeq !== speechSeqRef.current || (err as Error)?.name === 'AbortError' || controller.signal.aborted) return
+          speakBrowserFallback(text, targetEmotion, mySeq)
         }
       })()
     },
-    [character.id, language, muted, speakBrowserFallback, stopSpeech],
+    [character.id, language, muted, pushTurn, speakBrowserFallback, stopSpeech],
   )
 
   const stateSnapshot = useMemo(
@@ -266,8 +315,16 @@ export function VoiceCopilotWidget() {
     [brief],
   )
 
+  // Speak question prompt ONLY when guided mode is turned on or route/skip moves without a pending reply
   useEffect(() => {
-    if (!isVisible || !guidedActive) return
+    if (!isVisible || !open || !guidedActive) return
+    if (suppressNextPromptRef.current) {
+      suppressNextPromptRef.current = false
+      if (pathname === '/workspace' && currentQuestion) {
+        lastSignatureRef.current = currentQuestion.signature(brief)
+      }
+      return
+    }
     if (pathname === '/workspace' && currentQuestion) {
       lastSignatureRef.current = currentQuestion.signature(brief)
       const prompt = pickRandomVariation(currentQuestion.prompts, lastPromptRef.current)
@@ -279,10 +336,11 @@ export function VoiceCopilotWidget() {
       speak(prompt, 'warm')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isVisible, guidedActive, pathname, currentQuestion?.id])
+  }, [isVisible, open, guidedActive, pathname, currentQuestion?.id])
 
+  // Dual-input watcher: manual screen edit triggers ONE clean confirmation turn
   useEffect(() => {
-    if (!isVisible || !guidedActive || pathname !== '/workspace' || !currentQuestion) return
+    if (!isVisible || !open || !guidedActive || pathname !== '/workspace' || !currentQuestion) return
     const nextSig = currentQuestion.signature(brief)
     if (!lastSignatureRef.current) {
       lastSignatureRef.current = nextSig
@@ -296,25 +354,30 @@ export function VoiceCopilotWidget() {
       }
       const timer = setTimeout(() => {
         const confirmText = pickRandomVariation(currentQuestion.confirmations)
-        setChips([`Selected: ${currentQuestion.fieldKey}`])
         triggerReaction('excited')
-        speak(confirmText, 'excited')
         const idx = BRIEF_QUESTIONS.findIndex((q) => q.id === currentQuestion.id)
         const nextQ = idx >= 0 && idx + 1 < BRIEF_QUESTIONS.length ? BRIEF_QUESTIONS[idx + 1] : null
         if (nextQ) {
+          suppressNextPromptRef.current = true
           setQuestionIndex(idx + 1)
           if (nextQ.step !== step || (nextQ.sub ?? 0) !== sub) {
             setBriefStep(nextQ.step, nextQ.sub ?? 0)
           }
         }
+        speak(confirmText, 'excited', [`Selected: ${currentQuestion.fieldKey}`])
       }, 900)
       return () => clearTimeout(timer)
     }
-  }, [isVisible, guidedActive, pathname, currentQuestion, brief, step, sub, setBriefStep, speak, triggerReaction])
+  }, [isVisible, open, guidedActive, pathname, currentQuestion, brief, step, sub, setBriefStep, speak, triggerReaction])
 
   const sendCommand = useCallback(
     async (payload: { transcript?: string; audioBase64?: string; mimeType?: string }) => {
       if (!payload.transcript?.trim() && !payload.audioBase64) return
+      if (payload.transcript?.trim()) {
+        pushTurn({ role: 'user', text: payload.transcript.trim() })
+      } else {
+        pushTurn({ role: 'user', text: '🎤 Voice message' })
+      }
       setBusy(true)
       setError('')
       try {
@@ -334,16 +397,16 @@ export function VoiceCopilotWidget() {
 
         const nextEmotion: CopilotEmotion = (data.emotion as CopilotEmotion) || 'excited'
         const actions: CopilotAction[] = Array.isArray(data.actions) ? data.actions : []
+        let labels: string[] = []
         if (actions.length > 0) {
           skipWatcherRef.current = true
-          const labels = executeCopilotActions(actions, {
+          labels = executeCopilotActions(actions, {
             pathname,
             step,
             sub,
             setBriefStep,
             navigate,
           })
-          setChips(labels)
           triggerReaction(nextEmotion)
           if (pathname === '/workspace') {
             const activeIdx = currentQuestion
@@ -351,6 +414,8 @@ export function VoiceCopilotWidget() {
               : questionIndex
             const nextIdx = resolveNextQuestionIndex(actions, Math.max(0, activeIdx))
             if (nextIdx !== activeIdx) {
+              // Suppress duplicate question-prompt audio because data.replyText already responds cleanly!
+              suppressNextPromptRef.current = true
               setQuestionIndex(nextIdx)
               const nextQ = BRIEF_QUESTIONS[nextIdx]
               if (nextQ && (nextQ.step !== step || (nextQ.sub ?? 0) !== sub)) {
@@ -361,7 +426,10 @@ export function VoiceCopilotWidget() {
         } else {
           setEmotion(nextEmotion)
         }
-        if (data.replyText) speak(data.replyText, nextEmotion)
+        if (data.replyText) {
+          lastPromptRef.current = data.replyText
+          speak(data.replyText, nextEmotion, labels.length ? labels : undefined)
+        }
       } catch (err) {
         setEmotion('confused')
         setError(String((err as Error)?.message || err))
@@ -369,7 +437,7 @@ export function VoiceCopilotWidget() {
         setBusy(false)
       }
     },
-    [pathname, language, currentQuestion, questionIndex, stateSnapshot, step, sub, setBriefStep, navigate, speak, triggerReaction],
+    [pathname, language, currentQuestion, questionIndex, stateSnapshot, step, sub, setBriefStep, navigate, speak, triggerReaction, pushTurn],
   )
 
   const runCommand = useCallback((transcript: string) => sendCommand({ transcript }), [sendCommand])
@@ -527,11 +595,22 @@ export function VoiceCopilotWidget() {
         : []
   }, [pathname, currentQuestion])
 
+  const openAssistant = () => {
+    setOpen(true)
+    if (!hasOpenedOnceRef.current) {
+      hasOpenedOnceRef.current = true
+      setGuidedActive(true)
+    }
+  }
+
   if (!isVisible) return null
 
   return (
     <div
-      className="fixed bottom-3 right-3 sm:bottom-4 sm:right-4 z-50 flex items-end justify-end max-w-[calc(100vw-1rem)]"
+      className={cx(
+        'fixed bottom-2 z-50 pointer-events-none max-w-[calc(100vw-1rem)]',
+        dockSide === 'right' ? 'right-2 sm:right-3' : 'left-2 sm:left-3',
+      )}
       onKeyDown={(e) => {
         if (e.key === 'Escape' && open) {
           setOpen(false)
@@ -543,155 +622,195 @@ export function VoiceCopilotWidget() {
       {open ? (
         <section
           aria-label="Momo, Anime Architect Companion"
-          className="flex items-end gap-2 sm:gap-3 max-w-full"
+          className={cx(
+            'flex items-end gap-1.5 sm:gap-2 max-w-full',
+            dockSide === 'left' && 'flex-row-reverse',
+          )}
         >
-          {/* Left Column: Anime Chat Cloud + Mic/Text Bar */}
-          <div className="flex flex-col gap-2 w-[min(calc(100vw-7.5rem),340px)] min-w-0">
-            <div className="relative rounded-2xl border border-line-strong bg-bg-raised p-3.5 sm:p-4 shadow-2xl space-y-2.5">
-              {/* Cloud Header */}
-              <div className="flex items-center justify-between gap-2 border-b border-line pb-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="font-mono text-[0.68rem] font-semibold uppercase tracking-wider text-ink truncate">
-                    {character.name} · {character.title}
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded bg-bg-inset border border-line font-mono text-[0.65rem] text-ink-dim flex-none">
-                    {reaction.badge} {reaction.label}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1 flex-none">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextMuted = !muted
-                      setMuted(nextMuted)
-                      if (nextMuted) stopSpeech()
-                    }}
-                    aria-label={muted ? 'Unmute Momo voice' : 'Mute Momo voice'}
-                    className="p-1.5 rounded hover:bg-bg-inset text-ink-dim hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-                  >
-                    {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpen(false)
-                      setGuidedActive(false)
-                      stopSpeech()
-                    }}
-                    aria-label="Minimize Momo"
-                    className="p-1.5 rounded hover:bg-bg-inset text-ink-dim hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-                  >
-                    <X size={16} />
-                  </button>
-                </div>
+          {/* Conversation Column: Mini history + Comic Speech Cloud + Quick Chips + Input */}
+          <div className="pointer-events-auto flex flex-col gap-1.5 w-[min(calc(100vw-6.5rem),320px)] min-w-0">
+            {/* Compact Toolbar above cloud */}
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="flex items-center gap-1.5 min-w-0 rounded-full border border-line-strong bg-bg-raised/95 px-2.5 py-0.5 shadow-sm">
+                <span className="font-mono text-[0.65rem] font-semibold uppercase tracking-wider text-ink truncate">
+                  {character.name}
+                </span>
+                <span className="font-mono text-[0.65rem] text-ink-dim flex-none">
+                  {reaction.badge} {reaction.label}
+                </span>
               </div>
 
-              {/* Speech Cloud Message */}
-              <div
-                role="status"
-                className="rounded-xl bg-bg-inset/80 border border-line px-3 py-2 text-[0.78rem] leading-relaxed text-ink"
-              >
-                {caption}
-              </div>
-
-              {/* Executed action badges */}
-              {chips.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {chips.map((c, i) => (
-                    <span
-                      key={i}
-                      className="text-[0.65rem] font-mono px-2 py-0.5 rounded-full bg-bg text-ink border border-line-strong"
-                    >
-                      ✓ {c}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              {/* Quick-tap chips */}
-              {quickChips.length > 0 && !listening && (
-                <div className="flex flex-wrap gap-1.5">
-                  {quickChips.map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void runCommand(q)}
-                      className="px-2.5 py-1 rounded-full border border-line bg-bg hover:bg-bg-inset hover:border-line-strong text-[0.7rem] text-ink-dim hover:text-ink transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-accent"
-                    >
-                      {q}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {error && (
-                <p role="alert" className="text-xs text-bad bg-bad/5 border border-line-strong rounded-lg p-2">
-                  {error}
-                </p>
-              )}
-
-              {/* Live listening indicator bubble */}
-              {listening && (
-                <div
-                  aria-live="polite"
-                  className="flex items-center gap-2 rounded-xl border border-line-strong bg-bg px-3 py-2 text-xs text-ink"
-                >
-                  <span className="h-2 w-2 rounded-full bg-ink flex-none" />
-                  <span className="min-w-0 truncate">
-                    {interimText || 'Listening… speak right ahead!'}
-                  </span>
-                </div>
-              )}
-
-              {/* Guide / Page Controls */}
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <div className="flex items-center gap-1 rounded-full border border-line-strong bg-bg-raised/95 p-0.5 shadow-sm flex-none">
                 <button
                   type="button"
-                  onClick={() => setGuidedActive((v) => !v)}
-                  className={cx(
-                    'px-2.5 py-1.5 rounded-lg text-[0.72rem] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent',
-                    guidedActive
-                      ? 'bg-accent text-white'
-                      : 'border border-line bg-bg text-ink hover:bg-bg-inset',
-                  )}
+                  onClick={() => setDockSide((s) => (s === 'right' ? 'left' : 'right'))}
+                  aria-label={dockSide === 'right' ? 'Move Momo to left corner' : 'Move Momo to right corner'}
+                  title={dockSide === 'right' ? 'Move to bottom-left' : 'Move to bottom-right'}
+                  className="p-1 rounded-full hover:bg-bg-inset text-ink-dim hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                 >
-                  {guidedActive ? 'Pause Guide' : 'Start 1-by-1 Guide'}
+                  <ArrowLeftRight size={14} />
                 </button>
-
                 <button
                   type="button"
-                  disabled={busy}
-                  onClick={() => void narratePage()}
-                  className="px-2.5 py-1.5 rounded-lg border border-line bg-bg text-[0.72rem] text-ink-dim hover:text-ink hover:bg-bg-inset disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-accent"
+                  onClick={() => {
+                    const nextMuted = !muted
+                    setMuted(nextMuted)
+                    if (nextMuted) stopSpeech()
+                  }}
+                  aria-label={muted ? 'Unmute Momo voice' : 'Mute Momo voice'}
+                  className="p-1 rounded-full hover:bg-bg-inset text-ink-dim hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
                 >
-                  Read Page
+                  {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
                 </button>
-
-                {pathname === '/workspace' && (
-                  <button
-                    type="button"
-                    onClick={skipQuestion}
-                    className="p-1.5 rounded-lg border border-line bg-bg text-ink-dim hover:text-ink hover:bg-bg-inset focus-visible:outline-2 focus-visible:outline-accent"
-                    aria-label="Next question"
-                    title="Next question"
-                  >
-                    <SkipForward size={16} />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false)
+                    setGuidedActive(false)
+                    stopSpeech()
+                  }}
+                  aria-label="Minimize Momo"
+                  className="p-1 rounded-full hover:bg-bg-inset text-ink-dim hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  <X size={14} />
+                </button>
               </div>
+            </div>
 
-              {/* Rightward chat bubble tail pointing toward Momo */}
+            {/* Recent conversation log pills (User <-> Momo flow) */}
+            {olderHistory.length > 0 && (
+              <div className="max-h-[88px] overflow-y-auto flex flex-col gap-1 px-1">
+                {olderHistory.map((m) => (
+                  <div
+                    key={m.id}
+                    className={cx(
+                      'text-[0.7rem] leading-snug px-2.5 py-1 rounded-xl border max-w-[92%]',
+                      m.role === 'user'
+                        ? 'self-end bg-ink text-white border-ink'
+                        : 'self-start bg-bg-raised/90 text-ink-dim border-line',
+                    )}
+                  >
+                    {m.role === 'user' ? m.text : `${character.name}: ${m.text}`}
+                  </div>
+                ))}
+                <div ref={threadEndRef} />
+              </div>
+            )}
+
+            {/* Organic Pinched Anime Comic Speech Cloud (matches user reference silhouette) */}
+            <div className="relative px-5 py-4 min-h-[76px]">
+              {/* Drawn Comic Cloud Outline + Sharp Tail */}
               <svg
                 aria-hidden="true"
-                width="14"
-                height="24"
-                viewBox="0 0 14 24"
-                className="hidden sm:block absolute bottom-12 -right-[13px] text-bg-raised drop-shadow-sm pointer-events-none"
+                viewBox="0 0 320 120"
+                preserveAspectRatio="none"
+                className="pointer-events-none absolute inset-0 h-full w-full drop-shadow-md"
               >
-                <path d="M0 2 L0 22 L13 13 Z" fill="currentColor" />
-                <path d="M0 2 L13 13 L0 22" fill="none" stroke="rgba(23,23,23,0.28)" strokeWidth="1.2" />
+                <path
+                  d="M 46 11 C 102 3, 134 22, 176 20 C 218 18, 256 2, 290 12 C 314 19, 319 86, 290 100 C 254 114, 214 96, 168 98 C 124 100, 82 115, 42 106 C 10 98, 8 18, 46 11 Z"
+                  fill="#ffffff"
+                  stroke="#171717"
+                  strokeWidth="2.8"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                />
               </svg>
+              {/* Crisp sharp comic tail pointing right/left toward Momo */}
+              <svg
+                aria-hidden="true"
+                width="20"
+                height="16"
+                viewBox="0 0 20 16"
+                className={cx(
+                  'pointer-events-none absolute -bottom-[11px] drop-shadow-sm',
+                  dockSide === 'right' ? 'right-7' : 'left-7 -scale-x-100',
+                )}
+              >
+                <path d="M2 0 L18 14 L12 0 Z" fill="#ffffff" />
+                <path d="M2 0 L18 14 L12 0" fill="none" stroke="#171717" strokeWidth="2.4" strokeLinejoin="round" />
+              </svg>
+
+              <div role="status" className="relative z-10 space-y-1.5">
+                <p className="text-[0.78rem] font-medium leading-snug text-ink">
+                  {latestMomoTurn.text}
+                </p>
+
+                {latestMomoTurn.chips && latestMomoTurn.chips.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {latestMomoTurn.chips.map((c, i) => (
+                      <span
+                        key={i}
+                        className="text-[0.62rem] font-mono px-1.5 py-0.5 rounded-full bg-bg-inset text-ink border border-line"
+                      >
+                        ✓ {c}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Live listening transcript pill */}
+            {listening && (
+              <div
+                aria-live="polite"
+                className="flex items-center gap-2 rounded-full border border-ink bg-bg-raised px-3 py-1.5 text-xs text-ink shadow-sm"
+              >
+                <span className="h-2 w-2 rounded-full bg-ink flex-none" />
+                <span className="min-w-0 truncate">{interimText || 'Listening… speak right ahead!'}</span>
+              </div>
+            )}
+
+            {error && (
+              <p role="alert" className="text-[0.7rem] text-bad bg-bg-raised border border-line-strong rounded-xl px-2.5 py-1.5 shadow-sm">
+                {error}
+              </p>
+            )}
+
+            {/* Quick-Tap Chips & Guide Controls */}
+            <div className="flex flex-wrap items-center gap-1 px-0.5">
+              {quickChips.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void runCommand(q)}
+                  className="px-2 py-0.5 rounded-full border border-line-strong bg-bg-raised hover:bg-bg-inset text-[0.68rem] text-ink transition-colors disabled:opacity-50 shadow-xs focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  {q}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setGuidedActive((v) => !v)}
+                className={cx(
+                  'px-2 py-0.5 rounded-full text-[0.68rem] font-medium transition-colors shadow-xs focus-visible:outline-2 focus-visible:outline-accent',
+                  guidedActive
+                    ? 'bg-accent text-white'
+                    : 'border border-line-strong bg-bg-raised text-ink hover:bg-bg-inset',
+                )}
+              >
+                {guidedActive ? 'Pause' : 'Guide'}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void narratePage()}
+                className="px-2 py-0.5 rounded-full border border-line-strong bg-bg-raised text-[0.68rem] text-ink-dim hover:text-ink hover:bg-bg-inset disabled:opacity-50 shadow-xs focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                Read
+              </button>
+              {pathname === '/workspace' && (
+                <button
+                  type="button"
+                  onClick={skipQuestion}
+                  className="p-1 rounded-full border border-line-strong bg-bg-raised text-ink-dim hover:text-ink hover:bg-bg-inset shadow-xs focus-visible:outline-2 focus-visible:outline-accent"
+                  aria-label="Next question"
+                  title="Next question"
+                >
+                  <SkipForward size={12} />
+                </button>
+              )}
             </div>
 
             {/* Voice / Text Input Pill */}
@@ -703,7 +822,7 @@ export function VoiceCopilotWidget() {
                 setTextInput('')
                 void runCommand(val)
               }}
-              className="flex items-center gap-1.5 rounded-full border border-line-strong bg-bg-raised p-1.5 shadow-xl"
+              className="flex items-center gap-1 rounded-full border border-line-strong bg-bg-raised p-1 shadow-xl"
             >
               <button
                 type="button"
@@ -715,14 +834,14 @@ export function VoiceCopilotWidget() {
                   listening ? 'bg-ink text-white' : 'bg-accent text-white hover:opacity-90',
                 )}
               >
-                {listening ? <MicOff size={16} /> : <Mic size={16} />}
+                {listening ? <MicOff size={15} /> : <Mic size={15} />}
               </button>
 
               <input
                 type="text"
                 value={textInput}
                 onChange={(e) => setTextInput(e.target.value)}
-                placeholder={busy ? 'Momo is brainstorming…' : 'Speak or type here…'}
+                placeholder={busy ? 'Momo is brainstorming…' : 'Talk or type to Momo…'}
                 disabled={busy}
                 className="flex-1 min-w-0 bg-transparent px-2 py-1 text-xs text-ink outline-none placeholder:text-ink-faint"
               />
@@ -733,16 +852,16 @@ export function VoiceCopilotWidget() {
                 aria-label="Send message"
                 className="p-2 rounded-full border border-line bg-bg text-ink hover:bg-bg-inset disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-accent"
               >
-                <Send size={16} />
+                <Send size={15} />
               </button>
             </form>
           </div>
 
-          {/* Right Column: Full-Body Standing Anime Figure + Static Emotion Marker */}
-          <div className="relative flex-none flex flex-col items-center">
+          {/* Compact Full-Body Standing Anime Figure (non-blocking size) */}
+          <div className="pointer-events-auto relative flex-none flex flex-col items-center">
             <span
               aria-hidden="true"
-              className="mb-1 px-2 py-0.5 rounded-full border border-line-strong bg-bg-raised font-mono text-[0.65rem] font-semibold text-ink shadow-sm"
+              className="mb-0.5 px-1.5 py-0.5 rounded-full border border-line-strong bg-bg-raised font-mono text-[0.6rem] font-semibold text-ink shadow-sm"
             >
               {reaction.badge}
             </span>
@@ -750,12 +869,12 @@ export function VoiceCopilotWidget() {
               type="button"
               onClick={() => setOpen(false)}
               aria-label={`Momo (${reaction.label}), click to minimize`}
-              className="relative flex-none select-none rounded-2xl focus-visible:outline-2 focus-visible:outline-accent"
+              className="relative flex-none select-none rounded-xl focus-visible:outline-2 focus-visible:outline-accent"
             >
               <img
                 src={character.fullBodySrc}
                 alt={`Momo full-body anime architect companion — ${reaction.label}`}
-                className="h-[196px] sm:h-[296px] w-auto object-contain object-bottom drop-shadow-lg pointer-events-none"
+                className="h-[118px] sm:h-[144px] w-auto object-contain object-bottom drop-shadow-md pointer-events-none"
               />
             </button>
           </div>
@@ -763,18 +882,18 @@ export function VoiceCopilotWidget() {
       ) : (
         <button
           type="button"
-          onClick={() => setOpen(true)}
+          onClick={openAssistant}
           aria-label="Talk with Momo, Blueprint Buddy"
-          className="group flex items-center gap-2.5 rounded-full border border-line-strong bg-bg-raised pl-1.5 pr-4 py-1.5 text-xs font-medium text-ink shadow-xl hover:border-accent transition-colors focus-visible:outline-2 focus-visible:outline-accent"
+          className="pointer-events-auto group flex items-center gap-2 rounded-full border border-line-strong bg-bg-raised pl-1 pr-3 py-1 text-xs font-medium text-ink shadow-xl hover:border-accent transition-colors focus-visible:outline-2 focus-visible:outline-accent"
         >
           <img
             src={character.fullBodySrc}
             alt="Momo"
-            className="h-10 w-10 rounded-full object-cover object-[50%_12%] border border-line bg-bg-inset flex-none"
+            className="h-9 w-9 rounded-full object-cover object-[50%_12%] border border-line bg-bg-inset flex-none"
           />
           <span className="flex flex-col items-start leading-tight">
             <span className="font-semibold text-ink">Ask Momo</span>
-            <span className="text-[0.68rem] text-ink-dim">Anime Guide</span>
+            <span className="text-[0.64rem] text-ink-dim">Anime Guide</span>
           </span>
         </button>
       )}
