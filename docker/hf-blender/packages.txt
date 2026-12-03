@@ -1,0 +1,17 @@
+ca-certificates
+curl
+xz-utils
+libegl1
+libgl1
+libgl1-mesa-dri
+libglu1-mesa
+libx11-6
+libxext6
+libxfixes3
+libxi6
+libxrender1
+libxxf86vm1
+libxkbcommon0
+libsm6
+libice6
+libgomp1

@@ -102,15 +102,15 @@ def render_blender(payload_json: str) -> str:
                     if key in input_json and Path(str(input_json[key])).name in input_files:
                         input_json[key] = str(files_dir / Path(str(input_json[key])).name)
 
-                # Remap local public/ texture paths inside walkthrough appearance JSON to HF container's APP_DIR/public
+                # Remap local public/ texture paths inside any input JSON (walkthrough appearance, interior finishes, etc.)
                 def _remap_public(obj):
                     if isinstance(obj, dict):
                         for k, v in obj.items():
-                            if k == "image" and isinstance(v, str):
+                            if isinstance(v, str) and (k == "image" or "public" in v.replace("\\", "/")):
                                 norm = v.replace("\\", "/")
                                 idx = norm.rfind("/public/")
-                                if idx >= 0:
-                                    rel = norm[idx + 1:]
+                                rel = norm[idx + 1:] if idx >= 0 else (norm.lstrip("/") if norm.startswith("/public/") else "")
+                                if rel:
                                     cand = APP_DIR / rel
                                     if cand.is_file():
                                         obj[k] = str(cand)
@@ -120,8 +120,7 @@ def render_blender(payload_json: str) -> str:
                         for item in obj:
                             _remap_public(item)
 
-                if "appearance" in input_json:
-                    _remap_public(input_json["appearance"])
+                _remap_public(input_json)
 
                 input_path = tmp_path / "input.json"
                 out_dir = tmp_path / "out"
