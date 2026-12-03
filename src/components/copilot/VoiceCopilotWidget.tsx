@@ -91,6 +91,7 @@ export function VoiceCopilotWidget() {
   const [muted, setMuted] = useState(false)
   const [listening, setListening] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [ttsPending, setTtsPending] = useState(false)
   const [speaking, setSpeaking] = useState(false)
   const [emotion, setEmotion] = useState<CopilotEmotion>('warm')
   const [justConfirmed, setJustConfirmed] = useState(false)
@@ -108,7 +109,6 @@ export function VoiceCopilotWidget() {
   const mediaChunksRef = useRef<Blob[]>([])
   const skipWatcherRef = useRef(false)
   const suppressNextPromptRef = useRef(false)
-  const hasOpenedOnceRef = useRef(false)
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const latestTranscriptRef = useRef('')
   const ttsAbortRef = useRef<AbortController | null>(null)
@@ -119,8 +119,8 @@ export function VoiceCopilotWidget() {
   const threadEndRef = useRef<HTMLDivElement | null>(null)
 
   const activeState = useMemo(
-    () => resolveCompanionState({ listening, busy, speaking, emotion, justConfirmed }),
-    [listening, busy, speaking, emotion, justConfirmed],
+    () => resolveCompanionState({ listening, busy: busy || ttsPending, speaking, emotion, justConfirmed }),
+    [listening, busy, ttsPending, speaking, emotion, justConfirmed],
   )
   const reaction = character.reactions[activeState]
 
@@ -141,19 +141,25 @@ export function VoiceCopilotWidget() {
 
   const unlockAudio = useCallback(() => {
     if (typeof window === 'undefined') return null
-    if (!unlockedAudioRef.current) {
-      const audio = new Audio()
+    const audio = unlockedAudioRef.current || new Audio()
+    unlockedAudioRef.current = audio
+    if (audio.paused) {
       audio.preload = 'auto'
-      unlockedAudioRef.current = audio
+      audio.muted = true
       audio.src = SILENT_WAV_DATA_URL
       void audio
         .play()
         .then(() => {
-          if (audio.src === SILENT_WAV_DATA_URL) audio.pause()
+          if (audio.src === SILENT_WAV_DATA_URL) {
+            audio.pause()
+            audio.muted = false
+          }
         })
-        .catch(() => {})
+        .catch(() => {
+          audio.muted = false
+        })
     }
-    return unlockedAudioRef.current
+    return audio
   }, [])
 
   const stopSpeech = useCallback(() => {
@@ -171,6 +177,7 @@ export function VoiceCopilotWidget() {
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel()
     }
+    setTtsPending(false)
     setSpeaking(false)
   }, [])
 
@@ -190,10 +197,15 @@ export function VoiceCopilotWidget() {
   }, [isVisible])
 
   useEffect(() => {
+    const cache = clientAudioCacheRef.current
     return () => {
       if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current)
       stopSpeech()
       setOpen(false)
+      for (const u of cache.values()) {
+        if (u.startsWith('blob:')) URL.revokeObjectURL(u)
+      }
+      cache.clear()
     }
   }, [stopSpeech, setOpen])
 
@@ -267,7 +279,7 @@ export function VoiceCopilotWidget() {
       if (muted || typeof window === 'undefined') return
 
       const cacheKey = `${character.id}|${language}|${targetEmotion}|${text}`
-      const playAudioDataUrl = (dataUrl: string) => {
+      const playAudioUrl = (audioUrl: string) => {
         if (mySeq !== speechSeqRef.current) return
         const audio = unlockedAudioRef.current || new Audio()
         unlockedAudioRef.current = audio
@@ -275,37 +287,44 @@ export function VoiceCopilotWidget() {
         audio.onended = null
         audio.onerror = null
         audio.pause()
-        audio.src = dataUrl
+        audio.muted = false
+        audio.src = audioUrl
         audio.playbackRate = 1
         audio.onended = () => {
           if (mySeq === speechSeqRef.current) setSpeaking(false)
         }
         audio.onerror = () => {
           if (mySeq !== speechSeqRef.current) return
+          setTtsPending(false)
           setSpeaking(false)
           setUsingBrowserFallback(true)
           speakBrowserFallback(text, targetEmotion, mySeq)
         }
+        setTtsPending(false)
         setUsingBrowserFallback(false)
         setSpeaking(true)
         void audio.play().catch((err: Error) => {
           if (mySeq !== speechSeqRef.current) return
+          setTtsPending(false)
           setSpeaking(false)
-          if (err?.name !== 'AbortError' && err?.name !== 'NotAllowedError') {
-            setUsingBrowserFallback(true)
-            speakBrowserFallback(text, targetEmotion, mySeq)
+          if (err?.name === 'AbortError') return
+          if (err?.name === 'NotAllowedError') {
+            setError('Browser paused autoplay—tap Speak or Book to play voice.')
           }
+          setUsingBrowserFallback(true)
+          speakBrowserFallback(text, targetEmotion, mySeq)
         })
       }
 
       const cached = clientAudioCacheRef.current.get(cacheKey)
       if (cached) {
-        playAudioDataUrl(cached)
+        playAudioUrl(cached)
         return
       }
 
       const controller = new AbortController()
       ttsAbortRef.current = controller
+      setTtsPending(true)
       void (async () => {
         try {
           const res = await fetch('/api/copilot/speak', {
@@ -325,15 +344,23 @@ export function VoiceCopilotWidget() {
             throw new Error(data?.error || 'TTS unavailable')
           }
           const mime = String(data.mimeType || 'audio/wav')
-          const dataUrl = `data:${mime};base64,${data.audioBase64}`
+          const raw = atob(String(data.audioBase64))
+          const bytes = new Uint8Array(raw.length)
+          for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+          const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }))
           if (clientAudioCacheRef.current.size >= 30) {
             const firstKey = clientAudioCacheRef.current.keys().next().value
-            if (firstKey) clientAudioCacheRef.current.delete(firstKey)
+            if (firstKey) {
+              const evicted = clientAudioCacheRef.current.get(firstKey)
+              if (evicted?.startsWith('blob:')) URL.revokeObjectURL(evicted)
+              clientAudioCacheRef.current.delete(firstKey)
+            }
           }
-          clientAudioCacheRef.current.set(cacheKey, dataUrl)
-          playAudioDataUrl(dataUrl)
+          clientAudioCacheRef.current.set(cacheKey, blobUrl)
+          playAudioUrl(blobUrl)
         } catch (err) {
           if (mySeq !== speechSeqRef.current || (err as Error)?.name === 'AbortError' || controller.signal.aborted) return
+          setTtsPending(false)
           setUsingBrowserFallback(true)
           speakBrowserFallback(text, targetEmotion, mySeq)
         }
@@ -648,11 +675,10 @@ export function VoiceCopilotWidget() {
 
   const openAssistant = () => {
     unlockAudio()
+    suppressNextPromptRef.current = false
+    setError('')
     setOpen(true)
-    if (!hasOpenedOnceRef.current) {
-      hasOpenedOnceRef.current = true
-      setGuidedActive(true)
-    }
+    setGuidedActive(true)
   }
 
   if (!isVisible) return null
@@ -690,7 +716,7 @@ export function VoiceCopilotWidget() {
                 {character.name}
               </span>
               <span className="font-mono text-[0.62rem] text-ink-dim">
-                {reaction.badge} {reaction.label}
+                {reaction.badge} {ttsPending && !speaking ? 'Warming voice…' : reaction.label}
               </span>
               <ChevronDown size={13} className="text-ink-dim flex-none" />
             </button>
@@ -740,6 +766,7 @@ export function VoiceCopilotWidget() {
                       disabled={!slot.available}
                       onClick={() => {
                         if (!slot.available) return
+                        unlockAudio()
                         setCharacterId(slot.id)
                         setMenuOpen(false)
                         const chosen = CHARACTERS[slot.id as keyof typeof CHARACTERS]
