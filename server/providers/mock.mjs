@@ -1,10 +1,10 @@
-/* Mock interior provider — no models, no ComfyUI. Ramps a fake progress
+/* Mock interior provider — no models. Ramps a fake progress
  * bar then echoes the 3D beauty render so the whole flow is demoable. */
 
 export const id = 'mock'
 
 export async function healthy() {
-  return { reachable: true, note: 'mock provider — echoes the 3D render (install ComfyUI for real output)' }
+  return { reachable: true, note: 'mock provider — echoes the 3D render' }
 }
 
 export async function generateInterior({ beauty, onProgress }) {

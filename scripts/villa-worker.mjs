@@ -12,7 +12,7 @@ import { makeRng } from '../src/lib/engine/massing/rng.ts'
 import { fingerprintRecord, parseFingerprintHistory } from '../src/lib/engine/fingerprint/VillaShapeFingerprint.ts'
 import { evaluateVillaFingerprint } from '../src/lib/engine/fingerprint/VillaDiversityGate.ts'
 import { evaluateRealizedVilla, productionDiversityPolicy, validRealizedShape } from '../server/villa-shape.mjs'
-import { PROJECT_ROOT, runBlender } from '../server/blender-process.mjs'
+import { PROJECT_ROOT, resolveRemoteBlenderUrl, runBlender } from '../server/blender-process.mjs'
 import { readModernUsage, modernCandidateSeeds, alreadyBuiltModernDesign, alreadyBuiltModernMesh, modernRealizedHash, recordModernDesign, classifyModernCandidateFailure } from '../server/modern-villa-library.mjs'
 import { styleFamilyPool } from '../src/lib/engine/facade/architecturalFamilies.ts'
 
@@ -114,6 +114,8 @@ async function generateVilla(request) {
     return modern && !request.exact ? { ...policy, threshold: Math.min(policy.threshold, .985),
       limits: { ...policy.limits, maxSameMassingFamily: 10, maxSameRoofline: 10 } } : policy
   }
+  // A remote invocation cannot reopen the worker’s temporary prepared scene.
+  const renderInOnePass = request.exact === true && Boolean(resolveRemoteBlenderUrl())
   const finish = async (candidate, decision) => {
     const {payload,stage,name,options,seed} = candidate
     if (modernUsage && !request.exact && alreadyBuiltModernDesign(modernUsage, payload)) throw new Error('Modern design already used')
@@ -121,8 +123,10 @@ async function generateVilla(request) {
     // spare candidates still building would only compete with the render
     stopSpare.abort()
     await emit({debug:decision})
-      await emit({ status: 'rendering', phase: 'Rendering front, hero and aerial views', progress: 60, seed, attempt: candidate.attempt })
-      await runBlender([...options, '--resume', '--render-all'], resolve(directory, 'blender.log'))
+      if (!renderInOnePass) {
+        await emit({ status: 'rendering', phase: 'Rendering front, hero and aerial views', progress: 60, seed, attempt: candidate.attempt })
+        await runBlender([...options, '--resume', '--render-all'], resolve(directory, 'blender.log'))
+      }
       const final = JSON.parse(await readFile(resolve(stage, name + '.json'), 'utf8'))
       const files = [name + '.blend', name + '.glb', name + '_hero.png', name + '_front.png', name + '_aerial.png']
       for (const file of files) if (!(await stat(resolve(stage, file))).size) throw new Error('An output file is empty')
@@ -174,7 +178,7 @@ async function generateVilla(request) {
     const work = p.error ? Promise.resolve({ error: p.error }) : (async () => {
       await mkdir(stage, { recursive: true })
       await writeFile(input, JSON.stringify(p.payload))
-      await runBlender([...options, '--prepare'], resolve(stage, 'blender.log'), undefined, prepareThreads, stopSpare.signal)
+      await runBlender([...options, renderInOnePass ? '--render-all' : '--prepare'], resolve(stage, 'blender.log'), undefined, prepareThreads, stopSpare.signal)
       return { manifest: JSON.parse(await readFile(resolve(stage, name + '.json'), 'utf8')), stage, name, options }
     })().catch(async (error) => ({ error: modern
       ? classifyModernCandidateFailure(error, await readFile(resolve(stage, 'blender.log'), 'utf8').catch(() => ''))
@@ -200,7 +204,7 @@ async function generateVilla(request) {
       }
       const quota = evaluateVillaFingerprint(payload.shapeFingerprint, comparisonHistory.map((h) => h.fingerprint), { ...policy.limits, similarityThreshold: 1 })
       if (!quota.accepted && validFallback && !(modern && prepared.has(attempt))) { await emit({ debug: quota }); throw new Error('Diversity quota retry') }
-      await emit({ status: 'generating', phase: 'Building and measuring the Blender scene', progress: Math.min(55, 10 + attempt * 5), seed, attempt: attempt + 1 })
+      await emit({ status: 'generating', phase: renderInOnePass ? 'Building the villa and rendering three views' : 'Building and measuring the Blender scene', progress: Math.min(55, 10 + attempt * 5), seed, attempt: attempt + 1 })
       for (let j = attempt; j < Math.min(attempts, attempt + parallel); j++) void prepare(j)
       const ready = await prepare(attempt)
       if (ready.error) throw ready.error

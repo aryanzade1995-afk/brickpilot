@@ -46,7 +46,7 @@ export default defineConfig({
     port: 3000,
     host: true,
     proxy: {
-      // the proxy holds the image-model keys + talks to ComfyUI server-side;
+      // the proxy holds the image-model keys server-side;
       // long timeout so SSE interior generations aren't cut off
       '/api': {
         target: `http://localhost:${process.env.RENDER_PROXY_PORT ?? 8787}`,

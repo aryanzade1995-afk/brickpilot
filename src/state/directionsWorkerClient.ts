@@ -31,7 +31,7 @@ export function runDirections(input: DirectionsInput): Promise<Result> {
         const plan=event.data.plan,index=event.data.index!
         useConceptProgress.setState(s=>{const plans=[...s.plans];plans[index]=plan;return{plans}});return
       }
-      if(typeof event.data.progress==='number'){useConceptProgress.setState({value:event.data.progress,label:event.data.label??'Checking concepts'});return}
+      if(typeof event.data.progress==='number'){useConceptProgress.setState(state=>({value:Math.max(state.value,Math.min(100,event.data.progress!)),label:event.data.label??'Checking concepts'}));return}
       done()
       if (event.data.ok && event.data.result) resolve(event.data.result)
       else reject(new Error(event.data.error ?? 'Directions could not be generated.'))

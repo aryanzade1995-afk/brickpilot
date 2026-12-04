@@ -73,7 +73,7 @@ routes, backend image providers and 2D drawing remain in place.
 The Render page uses accepted Blender images as its exterior AI references.
 Image prompts preserve the accepted silhouette, openings and camera. Interior
 references still come from existing room data. Image providers are optional;
-Blender renders and exports require no Gemini, ComfyUI or API key.
+Blender renders and exports run locally without an API key.
 
 ## Runtime and outputs
 

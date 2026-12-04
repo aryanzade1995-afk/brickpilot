@@ -54,7 +54,7 @@ test('pin → 2D → 3D, repeated navigation and reload reuse the exact directio
 test('a selected direction that is still rendering adopts the original completed job without another POST',async()=>{
  reset();useBlender.setState({directionRenders:{},previews:{[key]:{planId:id,seed,status:'rendering',phase:'Rendering',jobId:'same-card-job'}}})
  const original=globalThis.fetch,calls=[]
- globalThis.fetch=async(url,options)=>{calls.push([url,options?.method??'GET']);return new Response(JSON.stringify({status:'complete',result:render,debug:[]}))}
+ globalThis.fetch=async(url,options)=>{calls.push([url,options?.method??'GET']);return new Response(JSON.stringify({status:'complete',result:render,directionImage:{planId:id,seed,url:'/api/villas/same-card-job/preview/hero'},debug:[]}))}
  try{
   useStudio.getState().pin({massing:direction.massing,seed,planSeed:direction.planSeed})
   await useBlender.getState().ensureForPlan(useStudio.getState().run().design,seed)

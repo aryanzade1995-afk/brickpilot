@@ -56,112 +56,35 @@ test('Gemini Web bridge analyzes an image and creates an interior with portable 
   }
 })
 
-test('ComfyUI becomes the active interior provider when Gemini Web is offline', async () => {
-  const comfy = await localServer((req, res) => {
-    res.setHeader('content-type', 'application/json')
-    res.end(req.url === '/system_stats' ? '{}' : '{"error":"not found"}')
-  })
-  const oldBridge = process.env.GEMINI_WEB_URL
-  const oldComfy = process.env.COMFYUI_URL
-  const oldProvider = process.env.INTERIOR_PROVIDER
-  process.env.GEMINI_WEB_URL = 'http://127.0.0.1:1'
-  process.env.COMFYUI_URL = comfy.url
-  process.env.INTERIOR_PROVIDER = 'gemini-web'
-  try {
-    const selected = await resolveProvider()
-    assert.equal(selected.activeId, 'comfyui')
-    assert.equal(selected.reachable, true)
-    assert.equal(selected.usingMock, false)
-  } finally {
-    if (oldBridge === undefined) delete process.env.GEMINI_WEB_URL
-    else process.env.GEMINI_WEB_URL = oldBridge
-    if (oldComfy === undefined) delete process.env.COMFYUI_URL
-    else process.env.COMFYUI_URL = oldComfy
-    if (oldProvider === undefined) delete process.env.INTERIOR_PROVIDER
-    else process.env.INTERIOR_PROVIDER = oldProvider
-    await comfy.close()
-  }
-})
-
-test('a Gemini Web image failure runs the ComfyUI fallback', async () => {
-  const bridge = await localServer(async (req, res) => {
-    res.setHeader('content-type', 'application/json')
-    if (req.url === '/openai/v1/models') return res.end('{"data":[{"id":"gemini-flash"}]}')
-    if (req.url === '/openai/v1/chat/completions')
-      return res.end('{"choices":[{"message":{"content":"One window on the left."}}]}')
-    res.writeHead(503).end('{"error":"image quota exhausted"}')
-  })
-  const comfy = await localServer(async (req, res) => {
-    if (req.url === '/system_stats') return res.end('{}')
-    if (req.url === '/upload/image') {
-      for await (const _ of req) { /* consume multipart body */ }
-      return res.end('{"name":"edge.png"}')
-    }
-    if (req.url === '/prompt') {
-      for await (const _ of req) { /* consume workflow body */ }
-      return res.end('{"prompt_id":"test-prompt"}')
-    }
-    if (req.url === '/history/test-prompt')
-      return res.end('{"test-prompt":{"outputs":{"1":{"images":[{"filename":"done.png","type":"output"}]}}}}')
-    if (req.url.startsWith('/view?')) {
-      res.setHeader('content-type', 'image/png')
-      return res.end(Buffer.from('fallback image'))
-    }
-    res.writeHead(404).end('{}')
-  })
-  const old = [process.env.GEMINI_WEB_URL, process.env.COMFYUI_URL, process.env.INTERIOR_PROVIDER]
-  process.env.GEMINI_WEB_URL = bridge.url
-  process.env.COMFYUI_URL = comfy.url
-  process.env.INTERIOR_PROVIDER = 'gemini-web'
-  const messages = []
-  try {
-    const result = await generateInteriorWithFallback({
-      beauty: 'aW1hZ2U=', edge: 'ZWRnZQ==', positive: 'Furnished room', negative: 'extra door',
-    }, (message) => messages.push(message))
-    assert.equal(result.meta.provider, 'comfyui')
-    assert.equal(Buffer.from(result.imageBase64, 'base64').toString(), 'fallback image')
-    assert.ok(messages.some((message) => /switching to comfyui/i.test(message)))
-  } finally {
-    for (const [key, value] of [['GEMINI_WEB_URL', old[0]], ['COMFYUI_URL', old[1]], ['INTERIOR_PROVIDER', old[2]]]) {
-      if (value === undefined) delete process.env[key]
-      else process.env[key] = value
-    }
-    await bridge.close()
-    await comfy.close()
-  }
-})
-
-test('an offline setup does not label the 3D reference as an AI interior', async () => {
-  const old = [process.env.GEMINI_WEB_URL, process.env.COMFYUI_URL, process.env.INTERIOR_PROVIDER]
-  process.env.GEMINI_WEB_URL = 'http://127.0.0.1:1'
-  process.env.COMFYUI_URL = 'http://127.0.0.1:1'
+test('an offline bridge reports AI interiors as unavailable', async t => {
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline') })
+  const previous = process.env.INTERIOR_PROVIDER
   process.env.INTERIOR_PROVIDER = 'gemini-web'
   try {
     const selected = await resolveProvider()
     assert.equal(selected.activeId, 'unavailable')
     assert.equal(selected.reachable, false)
-    await assert.rejects(generateInteriorWithFallback({ beauty: 'aW1hZ2U=' }), /comfyui also unavailable/i)
+    assert.equal(selected.usingMock, false)
+    await assert.rejects(generateInteriorWithFallback({ beauty: 'aW1hZ2U=' }))
   } finally {
-    for (const [key, value] of [['GEMINI_WEB_URL', old[0]], ['COMFYUI_URL', old[1]], ['INTERIOR_PROVIDER', old[2]]]) {
-      if (value === undefined) delete process.env[key]
-      else process.env[key] = value
-    }
+    if (previous === undefined) delete process.env.INTERIOR_PROVIDER
+    else process.env.INTERIOR_PROVIDER = previous
   }
 })
 
-const ORDER = ['comfyui','gemini-web','mock']
-for (const scenario of ['primary','primary-error','offline','both-error','empty-image']) {
+const ORDER = ['gemini-web','mock']
+for (const scenario of ['primary','primary-error','offline','empty-image']) {
   test(`building provider order and truthful provenance: ${scenario}`,async()=>{
     const calls = []
     const registry = Object.fromEntries(ORDER.map(id=>[id,{
       healthy:async()=>{calls.push(id+':health');return {reachable:scenario !== 'offline' || id==='mock',note:'offline'}},
       generateBuilding:async(job)=>{calls.push(id+':image');assert.equal(job.params.seed,117)
-        if((id==='comfyui'&&['primary-error','both-error'].includes(scenario)) || (id==='gemini-web'&&scenario==='both-error')) throw new Error('image failed')
+        if(id==='gemini-web'&&scenario==='primary-error') throw new Error('image failed')
         return {imageBase64:scenario==='empty-image'&&id!=='mock'?'':job.beauty,mimeType:'image/png',meta:{provider:'wrong'}}
       }
     }]))
     const result = await generateBuildingWithFallback({beauty:'aW1hZ2U=',params:{seed:117}},registry)
-    const provider = scenario==='primary'?'comfyui':scenario==='primary-error'?'gemini-web':'mock'
+    const provider = scenario==='primary'?'gemini-web':'mock'
     assert.equal(result.provider,provider)
     assert.equal(result.meta.provider,provider)
     assert.equal(result.mock,provider==='mock')

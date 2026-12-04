@@ -13,7 +13,7 @@ export type BlenderResult = {
   seed: number; requestedSeed: number; planId: string; family: string; hero: string; roofline: string
   finishSignature?: string; quality: 'preview' | 'final'; warnings: string[]
   roofRevision?:string; geometryRevision?: string
-  files: { blend: string; glb: string; hero: string; front: string; aerial: string }
+  files: { blend: string; glb: string; hero: string; front?: string; aerial?: string }
 }
 type Job = { planId?: string; heroPreview?:string; directionImage?:{planId:string;seed:number;url:string;finishSignature:string}; id: string; status: string; phase: string; progress?: number; seed?: number; expectedSeed?: number; attempt?: number; error?: string;
   result?: BlenderResult; debug: { seed: number; family: string; similarityPercent?: number; nearestPreviousSeed?: number | null; accepted: boolean; reason: string }[] }
@@ -111,7 +111,7 @@ export const useBlender = create<State>()(persist((set, get) => {
             const job = await readResponse(await fetch(`/api/villas/${preview.jobId}`,{signal:AbortSignal.timeout(10000)}))
             if(get().previews[key]?.jobId!==preview.jobId)return
             failures.delete(key)
-            if(job.status==='complete'&&job.directionImage){
+            if(job.status==='complete'&&job.directionImage&&!job.result){
               const image=job.directionImage
               if(image.planId!==preview.planId||image.seed!==preview.seed||image.url!==`/api/villas/${preview.jobId}/preview/hero`)
                 throw new Error('The render does not match this direction’s plan and seed')
@@ -122,7 +122,7 @@ export const useBlender = create<State>()(persist((set, get) => {
               const selected = get().selectionKey === `${key}:${job.result.finishSignature}`
               set({ directionRenders: { ...get().directionRenders, [key]: job.result },
                 ...(selected ? {accepted:{...get().accepted,[preview.planId]:job.result},error:null} : {}) })
-              setPreview(key, { ...preview, status: 'complete', phase: 'Ready' })
+              setPreview(key, { ...preview, status: 'complete', phase: 'Ready', progress: 100, heroPreview: job.result.files.hero })
             } else if (job.status === 'failed') setPreview(key, { ...preview, status: 'failed', phase: 'Stopped', error: job.error || 'Generation failed' })
             else setPreview(key, { ...preview, status: job.status === 'rendering' ? 'rendering' : job.status === 'queued' ? 'queued' : 'generating', phase: job.phase, progress: job.progress, heroPreview:job.heroPreview })
           } catch (error) {

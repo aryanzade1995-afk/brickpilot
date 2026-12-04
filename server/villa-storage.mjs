@@ -57,12 +57,15 @@ export async function persistVillaJobToStorage(job) {
   try {
     await uploadArtifactBytes(job.id, 'status.json', Buffer.from(JSON.stringify(job)), 'application/json')
     if (job.mode === 'direction-image' && job.directionImage?.file && Number.isSafeInteger(job.seed)) {
-      const stageDir = resolve(job.directory, 'candidates', String(job.seed))
-      const heroBytes = await readFile(resolve(stageDir, job.directionImage.file)).catch(() => null)
-      if (heroBytes) await uploadArtifactBytes(job.id, job.directionImage.file, heroBytes, 'image/png')
+      if (!job.result?.files.includes(job.directionImage.file)) {
+        const stageDir = resolve(job.directory, 'candidates', String(job.seed))
+        const heroBytes = await readFile(resolve(stageDir, job.directionImage.file)).catch(() => null)
+        if (heroBytes) await uploadArtifactBytes(job.id, job.directionImage.file, heroBytes, 'image/png')
+      }
       const dirImgJson = await readFile(resolve(job.directory, 'direction-image.json')).catch(() => null)
       if (dirImgJson) await uploadArtifactBytes(job.id, 'direction-image.json', dirImgJson, 'application/json')
-    } else if (job.result?.files?.length && job.result.directory) {
+    }
+    if (job.result?.files?.length && job.result.directory) {
       await uploadArtifactBytes(job.id, 'accepted.json', Buffer.from(JSON.stringify(job.result)), 'application/json')
       for (const file of job.result.files) {
         const bytes = await readFile(resolve(job.result.directory, file)).catch(() => null)

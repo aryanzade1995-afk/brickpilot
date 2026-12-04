@@ -239,8 +239,7 @@ the accepted Blender front/hero/aerial images when available, or fixed views of
 the Three.js study model, plus a plan reference, then builds prompts from
 the brief, theme, `DesignDNA` and selected view. [`src/state/render.ts`](src/state/render.ts)
 sends the reference and prompt to `POST /api/render`; the Node server tries
-Gemini Web, then ComfyUI using a Sobel edge map of the actual reference. If both
-fail, a clearly labelled mock returns the
+Gemini Web. If generation is unavailable, a clearly labelled mock returns the
 source reference image as a fallback. Image outputs are presentation concepts,
 so verify them against the actual 2D/3D geometry.
 
@@ -250,8 +249,7 @@ so verify them against the actual 2D/3D geometry.
 rooms, doors, windows or structure. Style analysis uses a local
 [gemini-web-to-api](https://github.com/ntthanh2603/gemini-web-to-api) bridge,
 not `GEMINI_API_KEY`. If the bridge is unavailable, the uploaded image remains
-available as a visual reference, but automatic style classification cannot run;
-ComfyUI's installed workflow does not provide image classification.
+available as a visual reference, but automatic style classification cannot run.
 
 **Interior preview:** [`src/components/FastInteriorPreview.tsx`](src/components/FastInteriorPreview.tsx)
 uses the validated plan to render a selected room as a cached Blender Eevee 360° panorama.
@@ -296,9 +294,7 @@ Supabase settings. Copy [`server/.env.example`](server/.env.example) to
 | `GEMINI_API_KEY` | Node server | Optional legacy `gemini` interior provider only |
 | `GEMINI_WEB_URL`, `GEMINI_WEB_MODEL`, `GEMINI_WEB_IMAGE_MODEL` | Node server | Local bridge URL and optional model IDs from its `/openai/v1/models` listing |
 | `RENDER_PROXY_PORT` | Node server + Vite proxy | Local API port (default `8787`); production uses `PORT` |
-| `INTERIOR_PROVIDER` | Node server | `gemini-web` (default), `comfyui`, `gemini` or `mock` |
-| `COMFYUI_URL`, `SDXL_CKPT`, `CN_CANNY_MODEL` | ComfyUI provider | Local service URL and installed model filenames |
-| `INTERIOR_*`, `CN_CANNY_*` | ComfyUI provider | Optional sampling and conditioning overrides; see `server/.env.example` |
+| `INTERIOR_PROVIDER` | Node server | `gemini-web` (default), `gemini` or `mock` |
 | `BLENDER_BIN` | Blender worker | Full Blender executable path; a portable Blender 4.5 LTS unzipped to `output/tools/blender-*` is found automatically |
 | `VILLA_MAX_ATTEMPTS`, `VILLA_BLENDER_THREADS`, `VILLA_PARALLEL` | Blender worker | Bounded candidate attempts (default 32, maximum 64), CPU threads per Blender process (default every core) and candidates built at once (default cores ÷ 3, maximum 8; judged in attempt order, so the accepted villa is the same as a one-at-a-time search) |
 | `VILLA_CYCLES_DEVICE` | Blender | `AUTO` (default), `CPU`, or a supported GPU backend such as `OPTIX` |
@@ -507,12 +503,10 @@ relaxation, while geometric checks remain mandatory.
 ### Building concept providers
 
 `POST /api/render` reuses the existing image providers in this order:
-**gemini-web → comfyui → mock**. Generation errors as well as unavailable health
+**gemini-web → mock**. Generation errors as well as unavailable health
 checks trigger fallback. Each response and gallery card names its actual provider;
 mock means a source preview, not an AI-generated image. Gemini Web receives a
-visual description of the source (a soft geometry constraint). ComfyUI receives
-an edge map computed from the captured Blender/Three.js image, using the existing
-SDXL Canny ControlNet workflow. Provider outputs do not modify the source plan or
+visual description of the source (a soft geometry constraint). Provider outputs do not modify the source plan or
 3D model. Rendering jobs are queued to avoid bursting the local bridge. Its own
 cookie settings stay outside this repository. Architecture remains seed deterministic;
 AI image services may produce different pixels on replay.
@@ -888,11 +882,9 @@ This is architectural concept guidance, not fire-code certification. A qualified
 
 Render has separate **Blender Villa** and **Study Model** tabs, plus the existing AI Interior. Each exterior tab displays its own interactive source model and exactly two large views below it: **Front / Left** and **Rear / Right**. `Generate AI Visualization` captures both actual model views at 1024 × 768 and their matching edges, then calls `POST /api/villa-visualizations`. Results are cached only for the exact plan, source model, seed, artifact and finish signature; Report includes matching pairs.
 
-The backend abstraction `generateVillaVisualizations(villa3DReference)` tries a direct Gemini reference-image edit, then automatically regenerates the entire pair through ComfyUI if either Gemini image fails, expires, is empty/invalid or times out. There is no mock photo or partial gallery. Gemini gets both completed-model references; ComfyUI uses the actual colour render as its img2img latent plus matching Canny ControlNet, shared numeric seed and low denoise. The occupied plan is never regenerated by Render. AI still requires visual comparison with the authoritative model; prompting/conditioning cannot certify exact geometry in a generative image.
+The backend sends the actual front-elevation capture to Gemini for a direct image edit. `BUILDING_PROVIDER=gemini` selects the official API instead of the default Gemini Web bridge.
 
-Default primary is the configured local Gemini Web bridge. `BUILDING_PROVIDER=gemini` selects the existing official-key adapter instead. The [bridge's documented multimodal chat](https://github.com/ntthanh2603/gemini-web-to-api/blob/main/docs/image-generation.md) may return session-bound Google URLs; unreadable/private URLs trigger local fallback. We do not substitute text-to-image descriptions, expose cookies or forward session credentials. ComfyUI requires the existing SDXL checkpoint and Canny ControlNet named by `SDXL_CKPT` / `CN_CANNY_MODEL`. Paired deadlines and sampling settings are centralized in `server/villa-visualizations.mjs`; cancel removes only the request's pending local job.
-
-If both real providers are unavailable, the completed 3D model remains usable and the page shows a plain unavailable message. Provider names, cookie/API errors and model selectors are absent from this flow; existing interior and legacy `/api/render` consumers retain their APIs.
+If image generation is unavailable, the completed 3D model remains usable and the page shows a plain unavailable message. Provider names, cookie/API errors and model selectors are absent from this flow; existing interior and legacy `/api/render` consumers retain their APIs.
 
 ### Style reference photographs
 

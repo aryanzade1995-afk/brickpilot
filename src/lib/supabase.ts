@@ -3,7 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 /* ------------------------------------------------------------------ *
  *  Supabase client — accounts + synced designs.
  *
- *  Optional, like the Gemini key and ComfyUI: with no VITE_SUPABASE_*
+ *  Optional, like the Gemini key: with no VITE_SUPABASE_*
  *  env the app still builds and runs, `supabase` is null and
  *  `isAuthConfigured` is false. The header then shows a disabled
  *  "accounts not configured" state instead of the sign-in flow.

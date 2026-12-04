@@ -1,4 +1,3 @@
-import {handleInteriorAI} from './interior-ai.mjs'
 import {handleDirectionAdvice} from './direction-advice.mjs'
 import { handleProjectReview } from './project-reviews.mjs'
 import { handleCostShareRequest } from './cost-shares.mjs'
@@ -160,7 +159,6 @@ const server = createServer(async (req, res) => {
   if (await handleCostShareRequest(req, res, readJson)) return
   if (await handleCostResearchRequest(req, res, readJson)) return
   if (await handleInteriorPreview(req, res, readJson)) return
-  if (await handleInteriorAI(req, res, readJson)) return
   if (await handleWalkthroughAssets(req, res, readJson)) return
   if (await handleWalkthroughGuide(req, res, readJson)) return
   if (await handleDirectionAdvice(req, res, readJson)) return
@@ -239,6 +237,6 @@ const server = createServer(async (req, res) => {
 server.listen(PORT, () => {
   console.log(
     `[formstead] http://localhost:${PORT}  static=${SERVE_STATIC ? 'dist' : 'off'}  ` +
-      `render=gemini-web/comfyui/mock  interior=blender-360`,
+      `render=gemini-web/mock  interior=blender-360`,
   )
 })

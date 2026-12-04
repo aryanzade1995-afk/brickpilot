@@ -87,8 +87,7 @@ PROJECT AND QUESTION DATA:\n${JSON.stringify({ context, question })}`
 
 /** This bridge currently offers portable bytes for text-to-image, while its
  * multimodal chat returns session-bound image URLs. Describe the supplied 3D
- * reference first, then request a concept image. ComfyUI is the grounded
- * fallback if this bridge cannot produce an image. */
+ * reference first, then request a concept image. */
 export async function generateInterior({ beauty, edge, positive, negative = '', onProgress }) {
   onProgress?.(12, 'reading 3D room reference')
   const layout = await chat(
@@ -113,7 +112,7 @@ export async function generateInterior({ beauty, edge, positive, negative = '', 
 }
 
 /** Building concepts use the Gemini Web bridge. Reference description
- * is a soft constraint; ComfyUI uses the actual reference edge map. */
+ * is a soft constraint. */
 export async function generateBuilding({ beauty, edge, positive, negative = '', inspiration, params = {} }) {
   const images = [{ data: beauty, mimeType: 'image/png' }]
   if (edge) images.push({ data: edge, mimeType: 'image/png' })
@@ -132,7 +131,7 @@ export async function generateBuilding({ beauty, edge, positive, negative = '', 
 
 /** Direct multimodal edit. Never replace the actual image with a text description.
  * The documented bridge chat may return session-bound Google image URLs. If those
- * cannot be read without cookies, the paired service uses ComfyUI automatically.
+ * cannot be read without cookies, the edit is unavailable.
  */
 export async function generateVillaView({beauty, otherBeauty, positive, signal}) {
   const selected=await model(process.env.GEMINI_WEB_IMAGE_MODEL||process.env.GEMINI_WEB_MODEL||'',true)

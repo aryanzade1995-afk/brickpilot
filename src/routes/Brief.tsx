@@ -98,10 +98,11 @@ export function Brief() {
       const issues = fit.fits ? [] : [CAPACITY_GUIDANCE, ...fit.issues.slice(0, 2)]
       if (checking || issues.length) { setFormError(issues.join(' ')); return }
       setFormError(null)
-      useConceptProgress.setState({active:true,error:undefined,value:0,label:'Preparing your brief'})
-      // a fresh brief leaves any Existing Structure Mode project behind; the directions are made in the background
+      // A fresh brief leaves any Existing Structure Mode project behind.
       useStudio.getState().clearExisting()
-      void useStudio.getState().exploreInBackground().finally(()=>useConceptProgress.setState({active:false}))
+      if (useStudio.getState().directions === null)
+        useConceptProgress.setState({active:true,error:undefined,value:0,label:'Preparing your brief',plans:[],sourceBrief:undefined})
+      void useStudio.getState().exploreInBackground()
       navigate('/workspace/directions')
     } else {
       setStep(step + 1)

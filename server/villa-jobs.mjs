@@ -100,6 +100,9 @@ async function restoreImage(id,cacheKey){
   const directionImage=JSON.parse(await readFile(resolve(directory,'direction-image.json'),'utf8'))
   if(directionImage.seed!==request.seed||!directionImage.planId||directionImage.quality!=='preview')return null
   const job={id,directory,mode:'direction-image',cacheKey,status:'complete',phase:'Ready',progress:100,seed:request.seed,directionImage,debug:[]}
+  const result = await readFile(resolve(directory, 'accepted.json'), 'utf8').then(JSON.parse).catch(() => undefined)
+  if (result?.seed === directionImage.seed && result.planId === directionImage.planId &&
+      result.finishSignature === directionImage.finishSignature) Object.assign(job, { result })
   if(!readyHero(job))return null
   jobs.set(id,job);return job
  }catch{return null}

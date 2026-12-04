@@ -7,15 +7,15 @@ setWasmUrl(absolute('/animations/dotlottie-player.wasm'))
 
 
 /** One worker-rendered loader survives the navigation from Brief to Directions. */
-export function GenerationOverlay({ label, value = 0 }: { label: string; value?:number }) {
+export function GenerationOverlay({ label, value = 0, compact = false }: { label: string; value?:number; compact?:boolean }) {
   useLanguage(s => s.language);
 
   return <div role="progressbar" aria-label={translateUi(label)} aria-busy="true" aria-valuemin={0} aria-valuemax={100} aria-valuenow={value}
-    className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-6 bg-bg px-6">
-    <div className="aspect-square w-[min(70vw,420px)] border border-line bg-white">
+    className={compact ? "fixed bottom-4 right-4 z-50 flex w-[min(calc(100vw-2rem),25rem)] items-center gap-3 border border-line bg-bg p-3 shadow-lg" : "fixed inset-0 z-50 flex flex-col items-center justify-center gap-6 bg-bg px-6"}>
+    <div className={`aspect-square shrink-0 border border-line bg-white ${compact ? "w-14" : "w-[min(70vw,420px)]"}`}>
       <DotLottieWorkerReact src={absolute('/animations/building.lottie')} loop autoplay style={{ width: '100%', height: '100%' }} />
     </div>
-    <div className="w-[min(80vw,420px)]">
+    <div className={compact ? "min-w-0 flex-1" : "w-[min(80vw,420px)]"}>
       <div className="flex items-baseline justify-between">
         <span className="font-mono text-xs uppercase tracking-[0.1em] text-ink-dim">{translateUi(label)}</span>
         <span className="relative h-5 w-12 text-right font-mono text-sm tabular-nums text-ink">

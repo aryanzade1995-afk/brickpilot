@@ -196,8 +196,8 @@ export function BlenderVillaPanel({ plan, autoGenerate = false, selectedSeed }: 
         <summary className="cursor-pointer font-medium">Photo renders</summary>
         <div className="mt-3 flex flex-wrap items-end gap-3">
           <label className="grid gap-1 text-xs">View angle
-            <select value={photoAngle} onChange={e => setPhotoAngle(e.target.value as typeof photoAngle)} className="min-h-11 border border-line bg-bg px-3 text-sm">
-              <option value="hero">Three-quarter exterior</option><option value="front">Front elevation</option><option value="aerial">Aerial</option>
+            <select value={result.files[photoAngle] ? photoAngle : 'hero'} onChange={e => setPhotoAngle(e.target.value as typeof photoAngle)} className="min-h-11 border border-line bg-bg px-3 text-sm">
+              <option value="hero">Three-quarter exterior</option>{result.files.front && <option value="front">Front elevation</option>}{result.files.aerial && <option value="aerial">Aerial</option>}
             </select>
           </label>
           <button type="button" disabled={busy || !!activePreview}
@@ -206,10 +206,10 @@ export function BlenderVillaPanel({ plan, autoGenerate = false, selectedSeed }: 
           </button>
           <a className="py-3 text-xs underline" href="#villa-interactive-view">Keep exploring in 3D</a>
         </div>
-        {result.files[photoAngle] && <figure className="mt-3">
-          <a href={result.files[photoAngle]} target="_blank" rel="noreferrer"><img src={result.files[photoAngle]} loading="lazy" alt={`Villa · ${photoAngle} view`} className="max-h-[65vh] w-full object-contain" /></a>
+        <figure className="mt-3">
+          <a href={result.files[photoAngle] ?? result.files.hero} target="_blank" rel="noreferrer"><img src={result.files[photoAngle] ?? result.files.hero} loading="lazy" alt={`Villa · ${result.files[photoAngle] ? photoAngle : "hero"} view`} className="max-h-[65vh] w-full object-contain" /></a>
           <figcaption className="mt-1 text-xs text-ink-dim">{matchingFacade && result.finishSignature === signature ? (result.quality === 'final' ? 'High-quality render' : 'Preview render') : 'Previously rendered version'}</figcaption>
-        </figure>}
+        </figure>
       </details>
       {result.finishSignature !== signature && <p className="mt-3 text-sm text-ink-dim">{translateUi("Updating selected finishes on this same design…")}</p>}
       <p className="mt-4 font-mono text-xs text-ink-dim">{translateUi("Visualisation · Blender · Seed ")}{translateUi(result.seed)} · {translateUi(result.family.replaceAll('_', ' '))} · {translateUi(result.quality === 'final' ? 'Final render' : 'Preview')}</p>
@@ -321,10 +321,10 @@ export function BlenderVillaPanel({ plan, autoGenerate = false, selectedSeed }: 
           <a className="underline" href={currentSolar.files.glb} download>{translateUi('Building + solar GLB')}</a>
           <a className="underline" href={currentSolar.files.blend} download>{translateUi('Building + solar Blender scene')}</a>
           <a className="underline" href={currentSolar.files.solarLayout} download>{translateUi('Canonical solar layout JSON')}</a>
-          {(['hero', 'front', 'aerial'] as const).map(key => <a key={key} className="underline" href={currentSolar.files[key]} download>{translateUi(`${key} image with applied solar`)}</a>)}
+          {(['hero', 'front', 'aerial'] as const).filter(key => currentSolar.files[key]).map(key => <a key={key} className="underline" href={currentSolar.files[key]} download>{translateUi(`${key} image with applied solar`)}</a>)}
         </div>}
       </div>
-      <div className="mt-4 flex flex-wrap gap-4 text-sm">{(['blend', 'glb', 'hero', 'front', 'aerial'] as const).map((key) =>
+      <div className="mt-4 flex flex-wrap gap-4 text-sm">{(['blend', 'glb', 'hero', 'front', 'aerial'] as const).filter(key => result.files[key]).map((key) =>
         <a key={key} href={result.files[key]} download className="underline underline-offset-4">{!matchingFacade?'Previous export · ':''}{translateUi(key === 'blend' ? 'Building-only Blender scene' : key === 'glb' ? 'Building-only GLB' : `${key} building-only image`)}</a>)}</div>
       <p className="mt-2 text-xs text-ink-dim">{translateUi('Building-only downloads. Rooftop PV and keep-free areas are shown in the live villa viewer.')}</p>
       <p className="mt-3 text-xs text-ink-faint">{translateUi("Car: ")}<a href="https://sketchfab.com/models/57bf6cc56931426e87494f554df1dab6" target="_blank" rel="noreferrer" className="underline">{translateUi("Ferrari 458 Italia by vicent091036")}</a>{translateUi(", adapted under ")}<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer" className="underline">{translateUi("CC BY 4.0")}</a>.</p>

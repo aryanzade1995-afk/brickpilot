@@ -57,7 +57,6 @@ export function Directions() {
   if(!directions&&streamedPlans.some(Boolean))return <div className="mx-auto max-w-[1400px] px-6 py-8 md:px-10">
     <WorkspaceTabs/>
     <h1 className="mt-6 font-display text-[clamp(1.8rem,3.5vw,2.6rem)]">{translateUi('Your plans are taking shape')}</h1>
-    <div className="mt-4 max-w-xl"><RenderProgress progress={conceptProgress.value} label={conceptProgress.label}/></div>
     <p className="mt-3 text-sm text-ink-dim">{translateUi('View the ready 2D plans while the remaining directions are checked.')}</p>
     {conceptProgress.error&&<div role="alert" className="mt-3 border border-line p-3 text-sm">{conceptProgress.error}<button className="ml-3 underline" onClick={()=>void explore()}>{translateUi('Retry directions')}</button></div>}
     <div className="mt-8 grid gap-6 lg:grid-cols-2" aria-busy={conceptProgress.active}>

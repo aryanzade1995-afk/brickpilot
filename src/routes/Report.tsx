@@ -79,9 +79,14 @@ export function Report({ sourceResult, sourceBrief, visualisations = [] }: { sou
   const currentSolar = isCurrentSolarArtifact(solarFinal, blender, brief.solar) ? solarFinal :
     isCurrentSolarArtifact(solarPreview, blender, brief.solar) ? solarPreview : undefined
   const blenderImages = useMemo<ReportImage[]>(() => blender?.finishSignature === finishSignature(brief)
-    ? (['hero','front'] as const).map(view => currentSolar ? ({ label: view === 'front' ? 'Front view' : 'Perspective', dataUrl: currentSolar.files[view],
-      artifactScope: 'building-plus-solar', solarVisualSignature: currentSolar.solarVisualSignature }) :
-      ({label: view === 'front' ? 'Front view' : 'Perspective', dataUrl: blender.files[view], artifactScope: 'building-only'})) : visualisations,
+    ? (['hero','front'] as const).flatMap<ReportImage>(view => {
+      const dataUrl = (currentSolar ?? blender).files[view]
+      if (!dataUrl) return []
+      const label = view === 'front' ? 'Front view' : 'Perspective'
+      return currentSolar
+        ? [{ label, dataUrl, artifactScope: 'building-plus-solar', solarVisualSignature: currentSolar.solarVisualSignature }]
+        : [{ label, dataUrl, artifactScope: 'building-only' }]
+    }) : visualisations,
     [blender, brief, visualisations, currentSolar])
   const villaPairs=useVillaVisualizations(s=>s.pairs)
   const renderJobs = useRender((s) => s.jobs)

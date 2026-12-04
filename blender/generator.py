@@ -348,9 +348,11 @@ def main(argv):
         # Blender integer custom properties are int32. DNA supports safe numeric
         # seeds including uint32 retries; retain the exact value as a string here.
         bpy.context.scene["architectural_seed"] = str(payload["villaDesignDNA"]["seed"])
-        if not args.direction_image:
+        if not args.direction_image or args.render:
             bpy.ops.wm.save_as_mainfile(filepath=str(blend), compress=True)
     if args.direction_image:
+        if args.render:
+            export_glb(glb)
         bpy.context.scene.camera = bpy.data.objects['HeroPerspectiveCamera']
         bpy.context.scene.render.filepath = str(out_dir / f'{args.name}_hero.png')
         bpy.ops.render.render(write_still=True)
