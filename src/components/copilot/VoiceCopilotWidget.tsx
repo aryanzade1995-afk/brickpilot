@@ -775,7 +775,13 @@ export function VoiceCopilotWidget() {
                         setError('')
                         setCharacterId(slot.id)
                         setMenuOpen(false)
-                        speak(profile.greeting, slot.id === 'riya' ? 'teasing' : 'excited', undefined, slot.id)
+                        const initialEmotion: CopilotEmotion =
+                          slot.id === 'riya' || slot.id === 'aria'
+                            ? 'teasing'
+                            : slot.id === 'kiki'
+                              ? 'warm'
+                              : 'excited'
+                        speak(profile.greeting, initialEmotion, undefined, slot.id)
                       }}
                       className={cx(
                         'w-full flex items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors',

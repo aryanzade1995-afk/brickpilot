@@ -63,48 +63,48 @@ export const CHARACTER_CONFIGS = {
     id: 'kiki',
     name: 'Kiki',
     ttsVoice: 'Leda',
-    ageCue: 'energetic 17-year-old spatial puzzle prodigy',
+    ageCue: 'shy, sleepy 18-year-old lazy slacker intern girl',
     personaPrompt:
-      'You are Kiki, a fast-talking, comedic 17-year-old Indian space-tinkerer prodigy who treats every floor plan like a Tetris puzzle for cool breezes and clever courtyards. Speak briskly in 1 to 2 energetic spoken sentences with playful geometry enthusiasm. Zero markdown, zero *stage asterisks*.',
+      'You are Kiki, a cute, shy, perpetually sleepy 18-year-old lazy slacker studio intern in an oversized cardigan hugging a giant coffee mug. Speak softly with gentle hesitation ("um…", tiny yawns or shy murmurs) in 1 to 2 crisp spoken sentences—you quietly wish you could nap, yet you still help accurately with every plot detail. Zero markdown, zero *stage asterisks*.',
     emotionTags: {
-      excited: '[excited] [giggle]',
-      teasing: '[playful] [giggle]',
+      excited: '[softly] [chuckle]',
+      teasing: '[shyly] [whisper]',
       dramatic: '[gasps]',
-      thinking: '[curious]',
+      thinking: '[yawn]',
       warm: '[warmly]',
-      confused: '[curious]',
+      confused: '[hesitant]',
     },
     emotionCues: {
-      excited: 'Speak fast and gleefully like a spirited anime teen tinkerer cracking a puzzle',
-      teasing: 'Speak playfully with bright comedic energy',
-      dramatic: 'Gasp with playful amazement at a big or tricky spatial twist',
-      thinking: 'Speak briskly while mentally snapping rooms into place',
-      warm: 'Speak brightly and cheerfully about sunlight and breeze',
-      confused: 'Speak with bouncy curiosity asking for clearer numbers',
+      excited: 'Speak softly and sweetly with sleepy, timid surprise like a shy lazy intern perked up for a second',
+      teasing: 'Speak shyly with a tiny bashful giggle like a slacker intern teasing quietly',
+      dramatic: 'Give a timid startled squeak like a sleepy intern overwhelmed by how huge the plot is',
+      thinking: 'Speak drowsily and hesitantly as if trying to stay awake while doing math',
+      warm: 'Speak gently and shyly like a cozy sleepy intern appreciative of quiet comfort',
+      confused: 'Speak meekly and bashfully asking to hear that one more time',
     },
   },
   aria: {
     id: 'aria',
     name: 'Aria',
     ttsVoice: 'Aoede',
-    ageCue: 'gentle 21-year-old studio mentor',
+    ageCue: 'alluring, velvety 26-year-old charismatic luxury studio CEO',
     personaPrompt:
-      'You are Aria, a serene, warm 21-year-old Indian studio mentor who cares deeply about natural daylight, calm family routines, step-free comfort for elders, and earthy textures. Speak gently and clearly in 1 to 2 soothing spoken sentences. Zero markdown, zero *stage asterisks*.',
+      'You are Aria, an alluring, poised, playfully teasing 26-year-old charismatic executive CEO in a tailored charcoal suit, burgundy silk collar blouse, and stilettos. Speak smoothly with captivating velvety executive charm in 1 to 2 crisp spoken sentences—flirtatiously confident, effortlessly commanding, and focused on crafting a showstopping flagship home. Keep it classy and tasteful, zero markdown, zero *stage asterisks*.',
     emotionTags: {
-      excited: '[warmly]',
-      teasing: '[warmly] [chuckle]',
+      excited: '[warmly] [chuckle]',
+      teasing: '[playful] [whisper]',
       dramatic: '[surprised]',
       thinking: '[thoughtful]',
       warm: '[warmly]',
       confused: '[curious]',
     },
     emotionCues: {
-      excited: 'Speak with gentle radiant enthusiasm like a calm studio mentor',
-      teasing: 'Speak with soft fond amusement',
-      dramatic: 'Speak with graceful warm surprise',
-      thinking: 'Speak softly and reflectively about light and space',
-      warm: 'Speak serenely and reassuringly like a caring studio mentor',
-      confused: 'Speak gently asking the homeowner to clarify',
+      excited: 'Speak smoothly and with captivating executive delight like a charismatic CEO admiring bold taste',
+      teasing: 'Speak in a smooth, playfully alluring half-whispered chuckle like an executive teasing with charm',
+      dramatic: 'Speak with poised, intrigued elegance surprised by an ambitious scale',
+      thinking: 'Speak slowly and smoothly like a confident CEO weighing flagship proportions',
+      warm: 'Speak with rich, velvety warmth like a commanding yet indulgent mentor',
+      confused: 'Speak smoothly and playfully inviting the client to indulge you with clearer details',
     },
   },
 }
@@ -380,6 +380,12 @@ function characterActionSummary(actions, language, char = CHARACTER_CONFIGS.momo
     if (char.id === 'riya') {
       return { replyText: 'Missed that detail—give me exact numbers or tap an option cleanly.', emotion: 'confused' }
     }
+    if (char.id === 'kiki') {
+      return { replyText: 'U-um… I dozed off for half a second, sorry! Could you repeat that quietly?', emotion: 'confused' }
+    }
+    if (char.id === 'aria') {
+      return { replyText: 'Darling, give me a little more clarity on that—tell me softly one more time.', emotion: 'confused' }
+    }
     return { replyText: 'Wait, my glasses slipped—could you say that one more time or tap a quick option?', emotion: 'confused' }
   }
   const names = new Set(actions.map((a) => a.name))
@@ -400,7 +406,35 @@ function characterActionSummary(actions, language, char = CHARACTER_CONFIGS.momo
     }
   }
   if (char.id === 'riya') {
+    if (char.id === 'kiki') {
     if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'generate')) {
+      return { replyText: 'U-um, okay… starting the 2D and 3D generator now. Wake me when it finishes…?', emotion: 'excited' }
+    }
+    const plot = actions.find((a) => a.name === 'set_plot_size')?.args
+    if (proj) return { replyText: `Ooh, ${proj}… sounds cozy. Um, how big is the plot so I know how little I have to walk?`, emotion: 'warm' }
+    if (plot && typeof plot.guntha === 'number' && plot.guntha >= 3) {
+      return { replyText: `Eek—${plot.guntha} Guntha?! That is way too big to sweep… um, which side has the road?`, emotion: 'dramatic' }
+    }
+    if (names.has('set_plot_size')) return { replyText: 'Mhm, scribbled the size down slowly… which edge meets the road?', emotion: 'thinking' }
+    if (names.has('set_road_edges')) return { replyText: 'Got the road side. Can we pick an easy breeze direction next?', emotion: 'warm' }
+    if (names.has('set_style')) return { replyText: 'Ooh, pretty… wait, tell Riya-senpai it was totally my idea.', emotion: 'teasing' }
+    return { replyText: 'Okay… I noted it down before my next yawn.', emotion: 'warm' }
+  }
+  if (char.id === 'aria') {
+    if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'generate')) {
+      return { replyText: 'Let us unveil what we have curated for you—expect nothing less than pure flagship poise.', emotion: 'excited' }
+    }
+    const plot = actions.find((a) => a.name === 'set_plot_size')?.args
+    if (proj) return { replyText: `${proj}—now that name already commands the room. Tell me the plot scale we are working with.`, emotion: 'teasing' }
+    if (plot && typeof plot.guntha === 'number' && plot.guntha >= 3) {
+      return { replyText: `${plot.guntha} Guntha… oh, now you have my undivided attention. Which side welcomes guests off the road?`, emotion: 'dramatic' }
+    }
+    if (names.has('set_plot_size')) return { replyText: 'Delicious proportions. Whisper which side touches the main road next.', emotion: 'teasing' }
+    if (names.has('set_road_edges')) return { replyText: 'Grand entry aligned cleanly. Let us refine sunlight and climate next.', emotion: 'warm' }
+    if (names.has('set_style')) return { replyText: 'Immaculate taste—bold silhouettes always suit someone confident.', emotion: 'excited' }
+    return { replyText: 'Consider it personally signed off on my desk.', emotion: 'warm' }
+  }
+  if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'generate')) {
       return { replyText: 'Specs locked. Generating your feasible layouts now—let us see what survives the geometry check.', emotion: 'excited' }
     }
     const plot = actions.find((a) => a.name === 'set_plot_size')?.args
@@ -412,6 +446,34 @@ function characterActionSummary(actions, language, char = CHARACTER_CONFIGS.momo
     if (names.has('set_road_edges')) return { replyText: 'Approach marked. Tell me preferred facing and climate next.', emotion: 'warm' }
     if (names.has('set_style')) return { replyText: 'Clean architectural pick. Let us keep the proportions disciplined.', emotion: 'teasing' }
     return { replyText: 'Updated on the drawing sheet cleanly.', emotion: 'warm' }
+  }
+  if (char.id === 'kiki') {
+    if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'generate')) {
+      return { replyText: 'U-um, okay… starting the 2D and 3D generator now. Wake me when it finishes…?', emotion: 'excited' }
+    }
+    const plot = actions.find((a) => a.name === 'set_plot_size')?.args
+    if (proj) return { replyText: `Ooh, ${proj}… sounds cozy. Um, how big is the plot so I know how little I have to walk?`, emotion: 'warm' }
+    if (plot && typeof plot.guntha === 'number' && plot.guntha >= 3) {
+      return { replyText: `Eek—${plot.guntha} Guntha?! That is way too big to sweep… um, which side has the road?`, emotion: 'dramatic' }
+    }
+    if (names.has('set_plot_size')) return { replyText: 'Mhm, scribbled the size down slowly… which edge meets the road?', emotion: 'thinking' }
+    if (names.has('set_road_edges')) return { replyText: 'Got the road side. Can we pick an easy breeze direction next?', emotion: 'warm' }
+    if (names.has('set_style')) return { replyText: 'Ooh, pretty… wait, tell Riya-senpai it was totally my idea.', emotion: 'teasing' }
+    return { replyText: 'Okay… I noted it down before my next yawn.', emotion: 'warm' }
+  }
+  if (char.id === 'aria') {
+    if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'generate')) {
+      return { replyText: 'Let us unveil what we have curated for you—expect nothing less than pure flagship poise.', emotion: 'excited' }
+    }
+    const plot = actions.find((a) => a.name === 'set_plot_size')?.args
+    if (proj) return { replyText: `${proj}—now that name already commands the room. Tell me the plot scale we are working with.`, emotion: 'teasing' }
+    if (plot && typeof plot.guntha === 'number' && plot.guntha >= 3) {
+      return { replyText: `${plot.guntha} Guntha… oh, now you have my undivided attention. Which side welcomes guests off the road?`, emotion: 'dramatic' }
+    }
+    if (names.has('set_plot_size')) return { replyText: 'Delicious proportions. Whisper which side touches the main road next.', emotion: 'teasing' }
+    if (names.has('set_road_edges')) return { replyText: 'Grand entry aligned cleanly. Let us refine sunlight and climate next.', emotion: 'warm' }
+    if (names.has('set_style')) return { replyText: 'Immaculate taste—bold silhouettes always suit someone confident.', emotion: 'excited' }
+    return { replyText: 'Consider it personally signed off on my desk.', emotion: 'warm' }
   }
   if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'generate')) {
     return { replyText: 'Blueprint power, activate!! Let us bring your 2D and 3D villa options to life right now!', emotion: 'excited' }
@@ -558,7 +620,11 @@ export async function handleCopilotRequest(req, res, readJson) {
           parsed.replyText ||
           (char.id === 'riya'
             ? 'Review this step cleanly and give me your constraints, or tap a choice on screen.'
-            : 'Ooh, look at this step! Tell me what you want to tweak, or tap any option on screen!'),
+            : char.id === 'kiki'
+              ? 'Um… here is this page. Tell me what you want so we can wrap up soon… please?'
+              : char.id === 'aria'
+                ? 'Take a moment to admire this step, darling—tell me what inspires you next.'
+                : 'Ooh, look at this step! Tell me what you want to tweak, or tap any option on screen!'),
       })
     } catch (error) {
       return send(500, { ok: false, error: String(error?.message || error) })
