@@ -25,7 +25,7 @@ import { executeCopilotActions, type CopilotAction } from '@/lib/copilot/actionE
 import {
   CHARACTERS,
   CHARACTER_ROSTER,
-  pickPreferredFemaleVoice,
+  pickPreferredVoice,
   resolveCompanionState,
   useCopilotUi,
   type CopilotEmotion,
@@ -250,7 +250,7 @@ export function VoiceCopilotWidget() {
         window.speechSynthesis.cancel()
         const utter = new SpeechSynthesisUtterance(text)
         utter.lang = SPEECH_LANG[language] || 'en-IN'
-        const voice = pickPreferredFemaleVoice(window.speechSynthesis.getVoices(), language)
+        const voice = pickPreferredVoice(window.speechSynthesis.getVoices(), language, character.gender || 'female')
         if (voice) utter.voice = voice
         const meta = character.reactions[targetEmotion] || character.reactions.warm
         utter.rate = meta.rate
@@ -270,7 +270,7 @@ export function VoiceCopilotWidget() {
         if (seq === speechSeqRef.current) setSpeaking(false)
       }
     },
-    [language, character.reactions],
+    [language, character.gender, character.reactions],
   )
 
   const speak = useCallback(
@@ -776,7 +776,7 @@ export function VoiceCopilotWidget() {
                         setCharacterId(slot.id)
                         setMenuOpen(false)
                         const initialEmotion: CopilotEmotion =
-                          slot.id === 'riya' || slot.id === 'aria'
+                          slot.id === 'riya' || slot.id === 'aria' || slot.id === 'lloyd'
                             ? 'teasing'
                             : slot.id === 'kiki'
                               ? 'warm'

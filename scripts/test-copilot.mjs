@@ -24,6 +24,7 @@ const {
   CHARACTERS,
   CHARACTER_ROSTER,
   pickPreferredFemaleVoice,
+  pickPreferredVoice,
   resolveCompanionState,
   useCopilotUi,
 } = await import('../src/lib/copilot/persona.ts')
@@ -143,24 +144,31 @@ test('All characters have distinct voices, expression metadata, and backed sprit
     { lang: 'en-US', name: 'Microsoft David' },
     { lang: 'en-IN', name: 'Microsoft Neerja Online (Natural)' },
     { lang: 'hi-IN', name: 'Microsoft Swara' },
+    { lang: 'en-IN', name: 'Microsoft Prabhat Online (Natural)' },
   ]
   assert.equal(pickPreferredFemaleVoice(voices, 'en')?.name, 'Microsoft Neerja Online (Natural)')
+  assert.equal(pickPreferredVoice(voices, 'en', 'male')?.name, 'Microsoft Prabhat Online (Natural)')
   assert.equal(pickPreferredFemaleVoice(voices, 'hi')?.name, 'Microsoft Swara')
 
   assert.equal(resolveServerCharacter('momo').ttsVoice, 'Zephyr')
   assert.equal(resolveServerCharacter('riya').ttsVoice, 'Kore')
   assert.equal(resolveServerCharacter('kiki').ttsVoice, 'Leda')
   assert.equal(resolveServerCharacter('aria').ttsVoice, 'Aoede')
+  assert.equal(resolveServerCharacter('lloyd').ttsVoice, 'Puck')
   assert.equal(resolveServerCharacter('momo').emotionTags.dramatic, '[gasps]')
   assert.equal(resolveServerCharacter('riya').emotionTags.teasing, '[dry] [chuckle]')
   assert.equal(resolveServerCharacter('kiki').emotionTags.thinking, '[yawn]')
   assert.equal(resolveServerCharacter('aria').emotionTags.teasing, '[playful] [whisper]')
+  assert.equal(resolveServerCharacter('lloyd').emotionTags.excited, '[excited] [chuckle]')
   assert.equal(resolveServerCharacter('unknown').id, 'momo')
-  assert.equal(CHARACTER_ROSTER.length, 4)
+  assert.equal(CHARACTER_ROSTER.length, 5)
   assert.ok(CHARACTER_ROSTER.every((c) => c.available))
   assert.ok(CHARACTERS.riya.reactions.teasing.mark.length > 0)
   assert.ok(CHARACTERS.kiki.reactions.thinking.mark.length > 0)
   assert.ok(CHARACTERS.aria.reactions.teasing.mark.length > 0)
+  assert.ok(CHARACTERS.lloyd.reactions.excited.mark.length > 0)
+  useCopilotUi.getState().setCharacterId('lloyd')
+  assert.equal(useCopilotUi.getState().characterId, 'lloyd')
   useCopilotUi.getState().setCharacterId('kiki')
   assert.equal(useCopilotUi.getState().characterId, 'kiki')
   useCopilotUi.getState().setCharacterId('aria')

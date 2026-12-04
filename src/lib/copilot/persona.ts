@@ -2,7 +2,7 @@ import { create } from 'zustand'
 
 export type CopilotEmotion = 'excited' | 'teasing' | 'dramatic' | 'thinking' | 'warm' | 'confused'
 export type CompanionState = CopilotEmotion | 'listening' | 'standing'
-export type CharacterId = 'momo' | 'riya' | 'kiki' | 'aria'
+export type CharacterId = 'momo' | 'riya' | 'kiki' | 'aria' | 'lloyd'
 
 export interface ReactionMeta {
   badge: string
@@ -20,6 +20,7 @@ export interface CharacterProfile {
   name: string
   title: string
   tagline: string
+  gender?: 'female' | 'male'
   greeting: string
   fullBodySrc: string
   reactions: Record<CompanionState, ReactionMeta>
@@ -106,14 +107,34 @@ export const CHARACTERS: Record<CharacterId, CharacterProfile> = {
       confused: { badge: '?', label: 'Indulge me?', mark: '?', poseClass: 'rotate-2 scale-[0.98]', rate: 0.93, pitch: 0.98 },
     },
   },
+  lloyd: {
+    id: 'lloyd',
+    name: 'Lloyd Frontera',
+    title: 'Estate Schemer',
+    tagline: 'Greedy civil engineer noble',
+    gender: 'male',
+    greeting: 'Heh… Lloyd Frontera, civil engineer! Name this estate—something worth at least a small fortune please!',
+    fullBodySrc: '/copilot/lloyd-fullbody.webp',
+    reactions: {
+      standing: { badge: '⛏️', label: 'Calculating', mark: '', poseClass: 'translate-y-0 rotate-0 scale-100', rate: 1.0, pitch: 0.96 },
+      listening: { badge: '◉', label: 'Hearing pitch', mark: '🪙', poseClass: '-rotate-1 scale-[1.02]', rate: 1.0, pitch: 0.96 },
+      thinking: { badge: '···', label: 'Scheming…', mark: '💰', poseClass: 'rotate-1 scale-100', rate: 0.98, pitch: 0.94 },
+      excited: { badge: '😈', label: 'Profit!!', mark: '✨💰', poseClass: '-translate-y-1.5 scale-[1.04]', rate: 1.04, pitch: 1.02 },
+      teasing: { badge: '😏', label: 'Devious', mark: 'heh~', poseClass: '-rotate-2 scale-[1.02]', rate: 1.01, pitch: 0.97 },
+      dramatic: { badge: '‼', label: 'Jackpot!!', mark: '‼💰', poseClass: '-translate-y-1 rotate-2 scale-[1.05]', rate: 1.03, pitch: 1.05 },
+      warm: { badge: '🪙', label: 'Approved', mark: '✦', poseClass: '-translate-y-0.5 scale-[1.01]', rate: 0.99, pitch: 0.95 },
+      confused: { badge: '?', label: 'Excuse me?!', mark: '💢?', poseClass: 'rotate-3 scale-95', rate: 1.0, pitch: 0.99 },
+    },
+  },
 }
 
-/** Ordered roster including sprite readiness across all four companions. */
+/** Ordered roster including sprite readiness across all studio companions. */
 export const CHARACTER_ROSTER: PlannedCharacterSlot[] = [
   { id: 'momo', name: 'Momo', title: 'Blueprint Buddy', tagline: 'Upbeat anime studio intern', available: true },
   { id: 'riya', name: 'Riya-senpai', title: 'Lead Architect', tagline: 'Dry witty senior architect', available: true },
   { id: 'kiki', name: 'Kiki', title: 'Sleepy Intern', tagline: 'Shy lazy slacker intern', available: true },
   { id: 'aria', name: 'Aria', title: 'Studio CEO', tagline: 'Alluring charismatic CEO', available: true },
+  { id: 'lloyd', name: 'Lloyd Frontera', title: 'Estate Schemer', tagline: 'Greedy civil engineer noble', available: true },
 ]
 
 export interface CopilotUiState {
@@ -152,19 +173,34 @@ const FEMALE_VOICE_HINTS: Record<string, RegExp[]> = {
   mr: [/aarohi/i, /google.*मराठी|marathi/i, /swara/i, /female|natural/i],
 }
 
-export function pickPreferredFemaleVoice<T extends { lang: string; name: string }>(
+const MALE_VOICE_HINTS: Record<string, RegExp[]> = {
+  en: [/prabhat/i, /rishi/i, /guy|andrew|christopher|davis|ryan|george|david|daniel/i, /male|natural/i],
+  hi: [/madhur/i, /hemant/i, /male|natural/i],
+  mr: [/manohar/i, /madhur/i, /male|natural/i],
+}
+
+export function pickPreferredVoice<T extends { lang: string; name: string }>(
   voices: readonly T[],
   language: string,
+  gender: 'female' | 'male' = 'female',
 ): T | null {
   if (!voices.length) return null
   const prefix = language === 'hi' ? 'hi' : language === 'mr' ? 'mr' : 'en'
   const langMatches = voices.filter((v) => v.lang.toLowerCase().startsWith(prefix))
   const pool = langMatches.length ? langMatches : voices
-  const hints = FEMALE_VOICE_HINTS[prefix] || FEMALE_VOICE_HINTS.en
+  const table = gender === 'male' ? MALE_VOICE_HINTS : FEMALE_VOICE_HINTS
+  const hints = table[prefix] || table.en
   for (const pattern of hints) {
     const match = pool.find((v) => pattern.test(v.name))
     if (match) return match
   }
   const indianFallback = pool.find((v) => /-in\b/i.test(v.lang))
   return indianFallback || pool[0] || null
+}
+
+export function pickPreferredFemaleVoice<T extends { lang: string; name: string }>(
+  voices: readonly T[],
+  language: string,
+): T | null {
+  return pickPreferredVoice(voices, language, 'female')
 }

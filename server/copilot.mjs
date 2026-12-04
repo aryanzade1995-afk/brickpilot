@@ -107,6 +107,30 @@ export const CHARACTER_CONFIGS = {
       confused: 'Speak smoothly and playfully inviting the client to indulge you with clearer details',
     },
   },
+  lloyd: {
+    id: 'lloyd',
+    name: 'Lloyd Frontera',
+    ttsVoice: 'Puck',
+    ageCue: '23-year-old scheming civil engineer noble',
+    personaPrompt:
+      'You are Lloyd Frontera, the infamously cunning, hilarious 23-year-old civil engineer and estate developer carrying a steel shovel and blueprint roll. You obsess over rock-solid engineering, zero wasted setbacks, solar electricity savings, and building properties worth a fortune—reacting with theatrical smugness, greedy chuckles, and sharp structural instincts in 1 to 2 crisp spoken sentences. Zero markdown, zero *stage asterisks*.',
+    emotionTags: {
+      excited: '[excited] [chuckle]',
+      teasing: '[playful] [chuckle]',
+      dramatic: '[gasps]',
+      thinking: '[thoughtful]',
+      warm: '[pleased]',
+      confused: '[curious]',
+    },
+    emotionCues: {
+      excited: 'Speak with theatrical scheming triumph like an ecstatic young estate engineer counting profits',
+      teasing: 'Chuckle roguishly with wicked confidence like an ambitious civil engineer plotting value',
+      dramatic: 'Gasp with exaggerated greedy shock at massive estate potential',
+      thinking: 'Speak like a calculating civil engineer doing rapid cost-to-margin math',
+      warm: 'Speak with smug, satisfied pride over a rock-solid engineering choice',
+      confused: 'Snap curiously like a busy engineer demanding clearer site numbers',
+    },
+  },
 }
 
 export function resolveServerCharacter(characterId) {
@@ -386,6 +410,9 @@ function characterActionSummary(actions, language, char = CHARACTER_CONFIGS.momo
     if (char.id === 'aria') {
       return { replyText: 'Darling, give me a little more clarity on that—tell me softly one more time.', emotion: 'confused' }
     }
+    if (char.id === 'lloyd') {
+      return { replyText: 'Excuse me?! Speak numbers cleanly—time is literal estate money here!', emotion: 'confused' }
+    }
     return { replyText: 'Wait, my glasses slipped—could you say that one more time or tap a quick option?', emotion: 'confused' }
   }
   const names = new Set(actions.map((a) => a.name))
@@ -405,75 +432,56 @@ function characterActionSummary(actions, language, char = CHARACTER_CONFIGS.momo
       emotion,
     }
   }
-  if (char.id === 'riya') {
-    if (char.id === 'kiki') {
-    if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'generate')) {
-      return { replyText: 'U-um, okay… starting the 2D and 3D generator now. Wake me when it finishes…?', emotion: 'excited' }
-    }
-    const plot = actions.find((a) => a.name === 'set_plot_size')?.args
-    if (proj) return { replyText: `Ooh, ${proj}… sounds cozy. Um, how big is the plot so I know how little I have to walk?`, emotion: 'warm' }
-    if (plot && typeof plot.guntha === 'number' && plot.guntha >= 3) {
-      return { replyText: `Eek—${plot.guntha} Guntha?! That is way too big to sweep… um, which side has the road?`, emotion: 'dramatic' }
-    }
-    if (names.has('set_plot_size')) return { replyText: 'Mhm, scribbled the size down slowly… which edge meets the road?', emotion: 'thinking' }
-    if (names.has('set_road_edges')) return { replyText: 'Got the road side. Can we pick an easy breeze direction next?', emotion: 'warm' }
-    if (names.has('set_style')) return { replyText: 'Ooh, pretty… wait, tell Riya-senpai it was totally my idea.', emotion: 'teasing' }
-    return { replyText: 'Okay… I noted it down before my next yawn.', emotion: 'warm' }
+  const CHAR_ACTION_SUMMARIES = {
+    riya: {
+      generate: ['Specs locked. Generating your feasible layouts now—let us see what survives the geometry check.', 'excited'],
+      proj: (p) => [`${p} noted on the title block. Now give me clean plot dimensions before we dream too big.`, 'warm'],
+      bigPlot: (g) => [`${g} Guntha—finally enough room for a proper setback and courtyard. Which side meets the road?`, 'dramatic'],
+      plotSize: ['Dimensions locked on sheet. Which edge touches the road?', 'thinking'],
+      road: ['Approach marked. Tell me preferred facing and climate next.', 'warm'],
+      style: ['Clean architectural pick. Let us keep the proportions disciplined.', 'teasing'],
+      fallback: ['Updated on the drawing sheet cleanly.', 'warm'],
+    },
+    kiki: {
+      generate: ['U-um, okay… starting the 2D and 3D generator now. Wake me when it finishes…?', 'excited'],
+      proj: (p) => [`Ooh, ${p}… sounds cozy. Um, how big is the plot so I know how little I have to walk?`, 'warm'],
+      bigPlot: (g) => [`Eek—${g} Guntha?! That is way too big to sweep… um, which side has the road?`, 'dramatic'],
+      plotSize: ['Mhm, scribbled the size down slowly… which edge meets the road?', 'thinking'],
+      road: ['Got the road side. Can we pick an easy breeze direction next?', 'warm'],
+      style: ['Ooh, pretty… wait, tell Riya-senpai it was totally my idea.', 'teasing'],
+      fallback: ['Okay… I noted it down before my next yawn.', 'warm'],
+    },
+    aria: {
+      generate: ['Let us unveil what we have curated for you—expect nothing less than pure flagship poise.', 'excited'],
+      proj: (p) => [`${p}—now that name already commands the room. Tell me the plot scale we are working with.`, 'teasing'],
+      bigPlot: (g) => [`${g} Guntha… oh, now you have my undivided attention. Which side welcomes guests off the road?`, 'dramatic'],
+      plotSize: ['Delicious proportions. Whisper which side touches the main road next.', 'teasing'],
+      road: ['Grand entry aligned cleanly. Let us refine sunlight and climate next.', 'warm'],
+      style: ['Immaculate taste—bold silhouettes always suit someone confident.', 'excited'],
+      fallback: ['Consider it personally signed off on my desk.', 'warm'],
+    },
+    lloyd: {
+      generate: ['Shovels ready!! Firing up the 2D and 3D blueprint engine—prepare to witness peak estate ROI!', 'excited'],
+      proj: (p) => [`${p}—now THAT sounds like a flagship deed worth framing! How big is our plot?`, 'teasing'],
+      bigPlot: (g) => [`${g} whole Guntha?! Do you realize the land margin here?! Point me to the road edge immediately!`, 'dramatic'],
+      plotSize: ['Survey staked and dimensions locked! Which edge touches the road?', 'thinking'],
+      road: ['Front gate aligned—now set house facing and climate so ventilation stays free!', 'teasing'],
+      solar: ['Free electricity straight off the roof?! Now THAT is my kind of engineering profit!!', 'excited'],
+      fallback: ['Entered cleanly into the master ledger!', 'warm'],
+    },
   }
-  if (char.id === 'aria') {
-    if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'generate')) {
-      return { replyText: 'Let us unveil what we have curated for you—expect nothing less than pure flagship poise.', emotion: 'excited' }
-    }
+  const preset = CHAR_ACTION_SUMMARIES[char.id]
+  if (preset) {
     const plot = actions.find((a) => a.name === 'set_plot_size')?.args
-    if (proj) return { replyText: `${proj}—now that name already commands the room. Tell me the plot scale we are working with.`, emotion: 'teasing' }
-    if (plot && typeof plot.guntha === 'number' && plot.guntha >= 3) {
-      return { replyText: `${plot.guntha} Guntha… oh, now you have my undivided attention. Which side welcomes guests off the road?`, emotion: 'dramatic' }
-    }
-    if (names.has('set_plot_size')) return { replyText: 'Delicious proportions. Whisper which side touches the main road next.', emotion: 'teasing' }
-    if (names.has('set_road_edges')) return { replyText: 'Grand entry aligned cleanly. Let us refine sunlight and climate next.', emotion: 'warm' }
-    if (names.has('set_style')) return { replyText: 'Immaculate taste—bold silhouettes always suit someone confident.', emotion: 'excited' }
-    return { replyText: 'Consider it personally signed off on my desk.', emotion: 'warm' }
-  }
-  if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'generate')) {
-      return { replyText: 'Specs locked. Generating your feasible layouts now—let us see what survives the geometry check.', emotion: 'excited' }
-    }
-    const plot = actions.find((a) => a.name === 'set_plot_size')?.args
-    if (proj) return { replyText: `${proj} noted on the title block. Now give me clean plot dimensions before we dream too big.`, emotion: 'warm' }
-    if (plot && typeof plot.guntha === 'number' && plot.guntha >= 3) {
-      return { replyText: `${plot.guntha} Guntha—finally enough room for a proper setback and courtyard. Which side meets the road?`, emotion: 'dramatic' }
-    }
-    if (names.has('set_plot_size')) return { replyText: 'Dimensions locked on sheet. Which edge touches the road?', emotion: 'thinking' }
-    if (names.has('set_road_edges')) return { replyText: 'Approach marked. Tell me preferred facing and climate next.', emotion: 'warm' }
-    if (names.has('set_style')) return { replyText: 'Clean architectural pick. Let us keep the proportions disciplined.', emotion: 'teasing' }
-    return { replyText: 'Updated on the drawing sheet cleanly.', emotion: 'warm' }
-  }
-  if (char.id === 'kiki') {
-    if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'generate')) {
-      return { replyText: 'U-um, okay… starting the 2D and 3D generator now. Wake me when it finishes…?', emotion: 'excited' }
-    }
-    const plot = actions.find((a) => a.name === 'set_plot_size')?.args
-    if (proj) return { replyText: `Ooh, ${proj}… sounds cozy. Um, how big is the plot so I know how little I have to walk?`, emotion: 'warm' }
-    if (plot && typeof plot.guntha === 'number' && plot.guntha >= 3) {
-      return { replyText: `Eek—${plot.guntha} Guntha?! That is way too big to sweep… um, which side has the road?`, emotion: 'dramatic' }
-    }
-    if (names.has('set_plot_size')) return { replyText: 'Mhm, scribbled the size down slowly… which edge meets the road?', emotion: 'thinking' }
-    if (names.has('set_road_edges')) return { replyText: 'Got the road side. Can we pick an easy breeze direction next?', emotion: 'warm' }
-    if (names.has('set_style')) return { replyText: 'Ooh, pretty… wait, tell Riya-senpai it was totally my idea.', emotion: 'teasing' }
-    return { replyText: 'Okay… I noted it down before my next yawn.', emotion: 'warm' }
-  }
-  if (char.id === 'aria') {
-    if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'generate')) {
-      return { replyText: 'Let us unveil what we have curated for you—expect nothing less than pure flagship poise.', emotion: 'excited' }
-    }
-    const plot = actions.find((a) => a.name === 'set_plot_size')?.args
-    if (proj) return { replyText: `${proj}—now that name already commands the room. Tell me the plot scale we are working with.`, emotion: 'teasing' }
-    if (plot && typeof plot.guntha === 'number' && plot.guntha >= 3) {
-      return { replyText: `${plot.guntha} Guntha… oh, now you have my undivided attention. Which side welcomes guests off the road?`, emotion: 'dramatic' }
-    }
-    if (names.has('set_plot_size')) return { replyText: 'Delicious proportions. Whisper which side touches the main road next.', emotion: 'teasing' }
-    if (names.has('set_road_edges')) return { replyText: 'Grand entry aligned cleanly. Let us refine sunlight and climate next.', emotion: 'warm' }
-    if (names.has('set_style')) return { replyText: 'Immaculate taste—bold silhouettes always suit someone confident.', emotion: 'excited' }
-    return { replyText: 'Consider it personally signed off on my desk.', emotion: 'warm' }
+    let entry = preset.fallback
+    if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'generate')) entry = preset.generate
+    else if (proj) entry = preset.proj(proj)
+    else if (plot && typeof plot.guntha === 'number' && plot.guntha >= 3) entry = preset.bigPlot(plot.guntha)
+    else if (names.has('set_plot_size')) entry = preset.plotSize
+    else if (names.has('set_road_edges')) entry = preset.road
+    else if (names.has('set_solar') && preset.solar) entry = preset.solar
+    else if (names.has('set_style') && preset.style) entry = preset.style
+    return { replyText: entry[0], emotion: entry[1] }
   }
   if (actions.some((a) => a.name === 'advance_brief_step' && a.args?.direction === 'generate')) {
     return { replyText: 'Blueprint power, activate!! Let us bring your 2D and 3D villa options to life right now!', emotion: 'excited' }
@@ -624,7 +632,9 @@ export async function handleCopilotRequest(req, res, readJson) {
               ? 'Um… here is this page. Tell me what you want so we can wrap up soon… please?'
               : char.id === 'aria'
                 ? 'Take a moment to admire this step, darling—tell me what inspires you next.'
-                : 'Ooh, look at this step! Tell me what you want to tweak, or tap any option on screen!'),
+                : char.id === 'lloyd'
+                  ? 'Heh, look closely at this sheet—tell me what we are upgrading for maximum estate value!'
+                  : 'Ooh, look at this step! Tell me what you want to tweak, or tap any option on screen!'),
       })
     } catch (error) {
       return send(500, { ok: false, error: String(error?.message || error) })
