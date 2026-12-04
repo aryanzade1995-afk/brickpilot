@@ -16,9 +16,10 @@ import { useStudio } from '@/state/studio.ts'
 import { useLanguage } from '@/lib/i18n/index.ts'
 import {
   BRIEF_QUESTIONS,
+  getConfirmForCharacter,
+  getPromptForCharacter,
   getQuestionForLocation,
-  getWorkspacePrompt,
-  pickRandomVariation,
+  getWorkspacePromptForCharacter,
   resolveNextQuestionIndex,
 } from '@/lib/copilot/questionBank.ts'
 import { executeCopilotActions, type CopilotAction } from '@/lib/copilot/actionExecutor.ts'
@@ -123,6 +124,7 @@ export function VoiceCopilotWidget() {
     [listening, busy, ttsPending, speaking, emotion, justConfirmed],
   )
   const reaction = character.reactions[activeState]
+  const activeSpriteSrc = character.expressionSprites?.[activeState] || character.fullBodySrc
 
   const recentHistory = useMemo(() => {
     if (history.length) return history.slice(-6)
@@ -194,8 +196,12 @@ export function VoiceCopilotWidget() {
       if (!slot.available) continue
       const c = CHARACTERS[slot.id]
       if (!c) continue
-      const img = new Image()
-      img.src = c.fullBodySrc
+      const urls = [c.fullBodySrc, ...Object.values(c.expressionSprites || {})]
+      for (const src of urls) {
+        if (!src) continue
+        const img = new Image()
+        img.src = src
+      }
     }
   }, [isVisible])
 
@@ -405,11 +411,11 @@ export function VoiceCopilotWidget() {
     }
     if (pathname === '/workspace' && currentQuestion) {
       lastSignatureRef.current = currentQuestion.signature(brief)
-      const prompt = pickRandomVariation(currentQuestion.prompts, lastPromptRef.current)
+      const prompt = getPromptForCharacter(currentQuestion, character.id, lastPromptRef.current)
       lastPromptRef.current = prompt
       speak(prompt, 'excited')
     } else if (pathname !== '/workspace') {
-      const prompt = getWorkspacePrompt(pathname, lastPromptRef.current)
+      const prompt = getWorkspacePromptForCharacter(pathname, character.id, lastPromptRef.current)
       lastPromptRef.current = prompt
       speak(prompt, 'warm')
     }
@@ -430,7 +436,7 @@ export function VoiceCopilotWidget() {
         return
       }
       const timer = setTimeout(() => {
-        const confirmText = pickRandomVariation(currentQuestion.confirmations)
+        const confirmText = getConfirmForCharacter(currentQuestion, character.id)
         triggerReaction('excited')
         const idx = BRIEF_QUESTIONS.findIndex((q) => q.id === currentQuestion.id)
         const nextQ = idx >= 0 && idx + 1 < BRIEF_QUESTIONS.length ? BRIEF_QUESTIONS[idx + 1] : null
@@ -466,7 +472,7 @@ export function VoiceCopilotWidget() {
             route: pathname,
             language,
             characterId: character.id,
-            currentQuestion: currentQuestion ? lastPromptRef.current : getWorkspacePrompt(pathname),
+            currentQuestion: currentQuestion ? lastPromptRef.current : getWorkspacePromptForCharacter(pathname, character.id),
             stateSnapshot,
           }),
         })
@@ -695,7 +701,14 @@ export function VoiceCopilotWidget() {
       )}
       onKeyDown={(e) => {
         if (e.key === 'Escape' && open) {
-          setMenuOpen(false)
+          if (menuOpen) {
+            setMenuOpen(false)
+            return
+          }
+          if (showDialogue) {
+            setShowDialogue(false)
+            return
+          }
           setOpen(false)
           setGuidedActive(false)
           stopSpeech()
@@ -719,8 +732,25 @@ export function VoiceCopilotWidget() {
               <span className="font-mono text-[0.66rem] font-semibold uppercase tracking-wider text-ink">
                 {character.name}
               </span>
-              <span className="font-mono text-[0.62rem] text-ink-dim">
-                {reaction.badge} {ttsPending && !speaking ? 'Warming voice…' : reaction.label}
+              <span className="inline-flex items-center gap-1 font-mono text-[0.62rem] text-ink-dim">
+                <span>{reaction.badge}</span>
+                <span>{ttsPending && !speaking ? 'Warming voice…' : reaction.label}</span>
+                {speaking && (
+                  <span aria-hidden="true" className="inline-flex items-end gap-[2px] h-2.5 ml-0.5">
+                    <span
+                      className="w-[2px] rounded-full animate-pulse h-1.5"
+                      style={{ backgroundColor: character.accentHex || 'currentColor' }}
+                    />
+                    <span
+                      className="w-[2px] rounded-full animate-pulse h-2.5 [animation-delay:120ms]"
+                      style={{ backgroundColor: character.accentHex || 'currentColor' }}
+                    />
+                    <span
+                      className="w-[2px] rounded-full animate-pulse h-1 [animation-delay:240ms]"
+                      style={{ backgroundColor: character.accentHex || 'currentColor' }}
+                    />
+                  </span>
+                )}
               </span>
               <ChevronDown size={13} className="text-ink-dim flex-none" />
             </button>
@@ -823,6 +853,16 @@ export function VoiceCopilotWidget() {
 
           {/* Full-Body Character Figure (Pure Voice Presence, Zero Cloud Box) */}
           <div className="relative flex flex-col items-center">
+            {character.accentHex && (
+              <div
+                aria-hidden="true"
+                className={cx(
+                  'pointer-events-none absolute inset-x-2 top-3 bottom-9 rounded-full blur-xl transition-opacity duration-300',
+                  activeState === 'standing' ? 'opacity-0' : 'opacity-20',
+                )}
+                style={{ backgroundColor: character.accentHex }}
+              />
+            )}
             {reaction.mark && (
               <span
                 aria-hidden="true"
@@ -832,15 +872,22 @@ export function VoiceCopilotWidget() {
                     ? 'border-accent bg-accent text-white'
                     : 'border-line-strong bg-bg-raised/95 text-ink',
                 )}
+                style={
+                  activeState === 'dramatic' || activeState === 'confused'
+                    ? undefined
+                    : character.accentHex
+                      ? { borderColor: character.accentHex, color: character.accentHex }
+                      : undefined
+                }
               >
                 {reaction.mark}
               </span>
             )}
             <img
-              src={character.fullBodySrc}
-              alt={`${character.name} full-body anime studio companion`}
+              src={activeSpriteSrc}
+              alt={`${character.name} full-body studio companion`}
               className={cx(
-                'h-[136px] sm:h-[164px] w-auto object-contain select-none drop-shadow-md pointer-events-none transition-transform duration-300 ease-out origin-bottom',
+                'relative z-[1] h-[144px] sm:h-[172px] w-auto object-contain select-none drop-shadow-md pointer-events-none transition-transform duration-300 ease-out origin-bottom',
                 reaction.poseClass,
               )}
             />

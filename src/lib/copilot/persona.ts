@@ -21,8 +21,10 @@ export interface CharacterProfile {
   title: string
   tagline: string
   gender?: 'female' | 'male'
+  accentHex?: string
   greeting: string
   fullBodySrc: string
+  expressionSprites?: Partial<Record<CompanionState, string>>
   reactions: Record<CompanionState, ReactionMeta>
 }
 
@@ -40,6 +42,7 @@ export const CHARACTERS: Record<CharacterId, CharacterProfile> = {
     name: 'Momo',
     title: 'Blueprint Buddy',
     tagline: 'Playful 18yo anime intern',
+    accentHex: '#D95D39',
     greeting: 'Heya!! I am Momo! Let us name your dream home first—something iconic please!',
     fullBodySrc: '/copilot/momo-fullbody.webp',
     reactions: {
@@ -58,8 +61,14 @@ export const CHARACTERS: Record<CharacterId, CharacterProfile> = {
     name: 'Rei-senpai',
     title: 'Lead Architect',
     tagline: 'Cool deadpan senior architect',
+    accentHex: '#C8323C',
     greeting: 'Rei here. Give me your project name and plot numbers cleanly—I hate wasting setbacks.',
     fullBodySrc: '/copilot/riya-fullbody.webp',
+    expressionSprites: {
+      teasing: '/copilot/riya-smug.webp',
+      excited: '/copilot/riya-smug.webp',
+      warm: '/copilot/riya-smug.webp',
+    },
     reactions: {
       standing: { badge: '📐', label: 'On duty', mark: '', poseClass: 'translate-y-0 rotate-0 scale-100', rate: 0.97, pitch: 0.96 },
       listening: { badge: '◉', label: 'All ears', mark: '◉', poseClass: '-rotate-1 scale-[1.01]', rate: 0.97, pitch: 0.96 },
@@ -76,6 +85,7 @@ export const CHARACTERS: Record<CharacterId, CharacterProfile> = {
     name: 'Nemu',
     title: 'Sleepy Intern',
     tagline: 'Shy lazy slacker intern',
+    accentHex: '#4E7A65',
     greeting: 'U-um… hi, I am Nemu. Tell me what to name your home so I can wrap up before my coffee gets cold…?',
     fullBodySrc: '/copilot/kiki-fullbody.webp',
     reactions: {
@@ -94,6 +104,7 @@ export const CHARACTERS: Record<CharacterId, CharacterProfile> = {
     name: 'Vivienne',
     title: 'Studio CEO',
     tagline: 'Alluring luxury studio CEO',
+    accentHex: '#8B1E3F',
     greeting: 'Hello, darling. I am Vivienne—name your dream estate and let us make every line unforgettable.',
     fullBodySrc: '/copilot/aria-fullbody.webp',
     reactions: {
@@ -113,8 +124,14 @@ export const CHARACTERS: Record<CharacterId, CharacterProfile> = {
     title: 'Estate Schemer',
     tagline: 'Greedy civil engineer noble',
     gender: 'male',
+    accentHex: '#B47B2B',
     greeting: 'Heh… Lloyd Frontera, civil engineer! Name this estate—something worth at least a small fortune please!',
     fullBodySrc: '/copilot/lloyd-fullbody.webp',
+    expressionSprites: {
+      thinking: '/copilot/lloyd-scheming.webp',
+      listening: '/copilot/lloyd-scheming.webp',
+      confused: '/copilot/lloyd-scheming.webp',
+    },
     reactions: {
       standing: { badge: '⛏️', label: 'Calculating', mark: '', poseClass: 'translate-y-0 rotate-0 scale-100', rate: 1.0, pitch: 0.96 },
       listening: { badge: '◉', label: 'Hearing pitch', mark: '🪙', poseClass: '-rotate-1 scale-[1.02]', rate: 1.0, pitch: 0.96 },

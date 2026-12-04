@@ -293,6 +293,540 @@ export function getWorkspacePrompt(pathname: string, lastUsed?: string): string 
   return pickRandomVariation(variants, lastUsed)
 }
 
+const CHARACTER_STEP_LINES: Record<string, Record<string, { prompts: string[]; confirmations: string[] }>> = {
+  riya: {
+    'project-name': {
+      prompts: [
+        'Rei here. Title block first—give me a project name that does not waste ink.',
+        'Let us start cleanly. What name goes on the architectural sheet?',
+      ],
+      confirmations: [
+        'Noted on the title block. Now give me clean plot dimensions—no guessing.',
+        'Title saved. Next up: exact plot size.',
+      ],
+    },
+    'plot-size': {
+      prompts: [
+        'Give me the real plot size in Guntha, square feet, or width by depth.',
+        'Dimensions first—how much land do we actually have before setbacks eat it?',
+      ],
+      confirmations: [
+        'Dimensions locked. Which edge faces the road so I know where cars enter?',
+        'Plot footprint measured. Road edge next.',
+      ],
+    },
+    'road-direction': {
+      prompts: [
+        'Which side touches the road—North, East, South, or West? Keep it exact.',
+        'Tell me which plot edge meets the road so our front gate makes sense.',
+      ],
+      confirmations: [
+        'Road side pinned. Now tell me preferred facing and local climate.',
+        'Approach verified. Facing and climate next.',
+      ],
+    },
+    'facing-climate': {
+      prompts: [
+        'Preferred orientation and climate—warm humid, hot dry, or moderate?',
+        'Tell me house facing and climate together so daylight does not bake the living room.',
+      ],
+      confirmations: [
+        'Orientation sorted. Who actually lives here—adults, seniors, kids?',
+        'Sun and climate locked. Household next.',
+      ],
+    },
+    'family-household': {
+      prompts: [
+        'List the household clearly—and say if any senior needs a step-free ground bedroom.',
+        'Who is living under this roof, and do we need ground-floor accessibility?',
+      ],
+      confirmations: [
+        'Household logged cleanly. Next: Vastu stance—strict, balanced, or none?',
+        'Mobility and family count locked. Vastu preference next.',
+      ],
+    },
+    'lifestyle-vastu': {
+      prompts: [
+        'Vastu constraints—none, balanced, or strict? Speak plainly so the plan avoids friction.',
+        'How strict should Vastu rules be on room placement?',
+      ],
+      confirmations: [
+        'Got it—Vastu stance noted. How many storeys are we building?',
+        'Constraint logged. Floor count next.',
+      ],
+    },
+    'levels-storeys': {
+      prompts: [
+        'One, two, or three storeys? Match your budget, not your ego.',
+        'How many floors should this structure carry?',
+      ],
+      confirmations: [
+        'Structural levels locked. Now give me the exact bedroom and bathroom count.',
+        'Storeys set. Programme count next.',
+      ],
+    },
+    'rooms-count': {
+      prompts: [
+        'Bedrooms, attached baths, pooja, parking—give me the real list cleanly.',
+        'How many bedrooms and attached baths are non-negotiable?',
+      ],
+      confirmations: [
+        'Programme sized cleanly. Exterior architectural character next.',
+        'Room count verified. Pick the exterior style next.',
+      ],
+    },
+    'style-character': {
+      prompts: [
+        'Modern Box, Contemporary Indian, Courtyard, or Coastal—which discipline fits best?',
+        'Select your exterior architectural character cleanly.',
+      ],
+      confirmations: [
+        'Clean exterior choice. Let us tighten the front entrance next.',
+        'Palette locked. Entry detail next.',
+      ],
+    },
+    'entry-access': {
+      prompts: [
+        'Front door style and whether we include an accessible ramp—specify cleanly.',
+        'Give me the main doorway character and ramp preference.',
+      ],
+      confirmations: [
+        'Specs complete. Ready to run geometry checks and generate plans?',
+        'Entry locked. Review sheet next.',
+      ],
+    },
+    'review-generate': {
+      prompts: [
+        'All constraints are on the board. Say "generate" and let us test what passes structural checks.',
+        'Brief complete. Shall I run the 2D and 3D concept generator?',
+      ],
+      confirmations: [
+        'Generating feasible villa directions now. Let us inspect the geometry.',
+        'Running the architectural solver now.',
+      ],
+    },
+  },
+  kiki: {
+    'project-name': {
+      prompts: [
+        'U-um… hi, I am Nemu… what should we name this house so I can finish before nap time?',
+        'Mhm… title block first. Um, just tell me a cozy name—no rush…',
+      ],
+      confirmations: [
+        'Ooh… cute name. Um, how big is the plot so I know how far I have to walk?',
+        'Okay, scribbled it down… plot size next, please?',
+      ],
+    },
+    'plot-size': {
+      prompts: [
+        'How big is your land…? Please say something cozy like 1 or 2 Guntha… big plots make me tired.',
+        'Um… give me the plot size in Guntha or feet by feet, slowly…',
+      ],
+      confirmations: [
+        'Got the size… *yawn*… which edge has the road outside?',
+        'Mhm, wrote down the measurements… road direction next?',
+      ],
+    },
+    'road-direction': {
+      prompts: [
+        'Which side touches the road—North, East, South, or West? So groceries do not have to walk far…',
+        'Um… where does the front gate go? Just point North, East, South, or West…',
+      ],
+      confirmations: [
+        'Road side saved… now, um, which direction should the house face for nice morning light?',
+        'Pin dropped… facing and weather next, please.',
+      ],
+    },
+    'facing-climate': {
+      prompts: [
+        'What direction and weather do you live in—like warm humid or cool? I hate sweating…',
+        'Tell me your house facing and local climate… gently please.',
+      ],
+      confirmations: [
+        'Nice, cozy breeze saved… um, who is going to nap—I mean live—here?',
+        'Climate logged… let us check household members next.',
+      ],
+    },
+    'family-household': {
+      prompts: [
+        'How many people share the house, and do elders need easy step-free rooms downstairs?',
+        'Um… tell me who lives here—stairs are exhausting, right?',
+      ],
+      confirmations: [
+        'Aww, family noted… should we follow balanced Vastu or keep it relaxed?',
+        'Household saved… Vastu check next.',
+      ],
+    },
+    'lifestyle-vastu': {
+      prompts: [
+        'Um… do we need strict Vastu, balanced Vastu, or no Vastu at all?',
+        'How picky should we be about Vastu? Balanced is nicest…',
+      ],
+      confirmations: [
+        'Okay, Vastu noted… how many floors? Fewer stairs means happier legs…',
+        'Saved… let us pick the number of floors next.',
+      ],
+    },
+    'levels-storeys': {
+      prompts: [
+        'One floor, two floors, or three…? One floor means zero stair climbing…',
+        'Um… how many storeys do you want for this home?',
+      ],
+      confirmations: [
+        'Floor count saved… um, how many bedrooms do we need to squeeze in?',
+        'Storeys set… rooms next.',
+      ],
+    },
+    'rooms-count': {
+      prompts: [
+        'How many bedrooms and attached baths? Let us make sure everyone gets peace and quiet…',
+        'Um… tell me bedrooms, baths, pooja corner, or parking.',
+      ],
+      confirmations: [
+        'Rooms scribbled down… wait, do not tell Rei-senpai I almost dozed off. Style next!',
+        'Got the rooms… let us pick the exterior vibe next.',
+      ],
+    },
+    'style-character': {
+      prompts: [
+        'Which cozy vibe do you like—Modern Box, Courtyard Indian, or Coastal?',
+        'Um… pick how the outside of the home should look.',
+      ],
+      confirmations: [
+        'Ooh, pretty choice… front doorway next, then almost nap time!',
+        'Style saved… doorway details next.',
+      ],
+    },
+    'entry-access': {
+      prompts: [
+        'Any special front door look or gentle ramp at the entrance?',
+        'Um… tell me your doorway style or if you want a smooth ramp.',
+      ],
+      confirmations: [
+        'Yay… everything is filled in! Should I press the generate button now…?',
+        'All done… let us check Review next.',
+      ],
+    },
+    'review-generate': {
+      prompts: [
+        'Um… we actually finished the whole brief! Say "generate" so we can see the designs and rest…',
+        'Everything looks ready… say "yes, generate" whenever you want me to run it.',
+      ],
+      confirmations: [
+        'Starting the 2D and 3D plans now… wake me if anything looks super cool!',
+        'Running the generator… *sip*… here come your concepts!',
+      ],
+    },
+  },
+  aria: {
+    'project-name': {
+      prompts: [
+        'Hello, darling. Give our flagship residence a name worthy of a magazine cover.',
+        'Let us begin smoothly—what signature title belongs on your estate?',
+      ],
+      confirmations: [
+        'Exquisite name. Now indulge me with your plot dimensions.',
+        'Delicious—that name commands the room. Plot scale next, darling.',
+      ],
+    },
+    'plot-size': {
+      prompts: [
+        'Tell me the scale of your land—in Guntha or feet—so we know how grand we can dream.',
+        'How generous is your canvas? Share the plot area or width by depth.',
+      ],
+      confirmations: [
+        'Lovely proportions. Whisper which side welcomes guests off the road.',
+        'Scale locked cleanly. Main road edge next.',
+      ],
+    },
+    'road-direction': {
+      prompts: [
+        'Which edge opens onto the road—North, East, South, or West—for your grand approach?',
+        'Tell me where the street meets your plot so our arrival feels effortless.',
+      ],
+      confirmations: [
+        'Approach aligned beautifully. Next, let us choreograph sunlight and climate.',
+        'Entry edge saved. Facing and climate next.',
+      ],
+    },
+    'facing-climate': {
+      prompts: [
+        'Which compass direction should greet the sun, and what climate wraps this estate?',
+        'Share your preferred orientation and local climate, darling.',
+      ],
+      confirmations: [
+        'Immense poise. Now tell me who will call this residence home.',
+        'Sun and climate tuned. Household profile next.',
+      ],
+    },
+    'family-household': {
+      prompts: [
+        'Who lives in this residence—and should we grace the ground floor with effortless step-free flow?',
+        'Tell me about your family and guest rhythm so every suite feels tailored.',
+      ],
+      confirmations: [
+        'Thoughtfully noted. What is your stance on Vastu harmony?',
+        'Household tailored. Vastu preference next.',
+      ],
+    },
+    'lifestyle-vastu': {
+      prompts: [
+        'Do we follow balanced Vastu, strict Vastu, or pure architectural freedom?',
+        'Tell me your Vastu preference—I can work magic either way.',
+      ],
+      confirmations: [
+        'Gracefully noted. How many storeys shall rise on this plot?',
+        'Preference locked. Let us decide the silhouette height next.',
+      ],
+    },
+    'levels-storeys': {
+      prompts: [
+        'One sweeping horizontal pavilion, or two to three dramatic storeys?',
+        'Tell me how many levels belong in your vision.',
+      ],
+      confirmations: [
+        'Stunning silhouette. Now spoil me with your bedroom and suite list.',
+        'Levels set cleanly. Room programme next.',
+      ],
+    },
+    'rooms-count': {
+      prompts: [
+        'How many bedrooms, private baths, studies, or covered parking bays should I reserve?',
+        'Design your suite count—tell me bedrooms, attached baths, and priorities.',
+      ],
+      confirmations: [
+        'Truly bespoke. Now pick the architectural look that turns heads.',
+        'Room suite curated. Style character next.',
+      ],
+    },
+    'style-character': {
+      prompts: [
+        'Which signature aesthetic speaks to you—Modern Box, Courtyard Indian, or Coastal retreat?',
+        'Choose the facade personality that best flatters your taste.',
+      ],
+      confirmations: [
+        'Immaculate taste, darling. Let us refine that grand front doorway next.',
+        'Bold aesthetic locked. Entry detail next.',
+      ],
+    },
+    'entry-access': {
+      prompts: [
+        'How should the entrance make its first impression—carved timber, wide pivot door, or portico?',
+        'Select your signature front door design and ramp preference.',
+      ],
+      confirmations: [
+        'Everything is dressed to perfection. Ready for me to reveal your villa concepts?',
+        'Doorway curated. Final review awaits.',
+      ],
+    },
+    'review-generate': {
+      prompts: [
+        'Your brief is effortless perfection. Say "generate" and watch your villa come alive.',
+        'All signatures complete, darling—shall we unveil your 2D and 3D designs?',
+      ],
+      confirmations: [
+        'Unveiling your custom 2D and 3D concepts now—prepare to be charmed.',
+        'Bringing your bespoke residence to life right now.',
+      ],
+    },
+  },
+  lloyd: {
+    'project-name': {
+      prompts: [
+        'Heh… title block first! Name this estate—something that screams prime real estate value!',
+        'Quick! Drop a prestigious villa name so nobody doubts our profit margins!',
+      ],
+      confirmations: [
+        'Now THAT deed sounds bankable! How big is our plot—give me every square foot!',
+        'Title locked! Next: exact plot area so I can calculate the land ROI!',
+      ],
+    },
+    'plot-size': {
+      prompts: [
+        'How many Guntha or feet by feet are we developing?! Do not leave even one inch unaccounted!',
+        'Hit me with the plot dimensions—let us see how much golden square footage we control!',
+      ],
+      confirmations: [
+        'Survey staked cleanly! Which side touches the main road for top curb value?',
+        'Margins measured! Point me to the road edge immediately!',
+      ],
+    },
+    'road-direction': {
+      prompts: [
+        'Which side meets the road—North, East, South, or West? Frontage equals property value!',
+        'Tell me where the street hits the plot so we maximize that front gate!',
+      ],
+      confirmations: [
+        'Road access pinned! Now set facing and climate so passive cooling cuts AC bills to zero!',
+        'Entry edge locked! Sun and weather next—free breeze saves money!',
+      ],
+    },
+    'facing-climate': {
+      prompts: [
+        'House facing and local climate—tell me both so we milk free daylight and cross-breeze!',
+        'Orientation and climate please—smart engineering beats paying utility companies!',
+      ],
+      confirmations: [
+        'Smart physics, cheaper maintenance! Who is occupying this glorious estate?',
+        'Climate accounted for! Household occupants next.',
+      ],
+    },
+    'family-household': {
+      prompts: [
+        'List everyone living here—and whether elders need ground-floor step-free convenience!',
+        'Who lives in the estate? Future-proofing ground access boosts resale value too, heh!',
+      ],
+      confirmations: [
+        'Occupants logged cleanly! Now—Vastu strictness so buyers stay happy later?',
+        'Roster locked! Vastu preference next.',
+      ],
+    },
+    'lifestyle-vastu': {
+      prompts: [
+        'Balanced Vastu, strict Vastu, or no Vastu? Smart layouts satisfy buyers either way!',
+        'Pick Vastu alignment—tell me how tightly we orient the plan.',
+      ],
+      confirmations: [
+        'Logged into the ledger! How many floors are we stacking for vertical profit?',
+        'Vastu sorted! Floor count next.',
+      ],
+    },
+    'levels-storeys': {
+      prompts: [
+        'One, two, or three storeys?! Stack upward wisely when land is precious!',
+        'How many floors should I engineer into this build?',
+      ],
+      confirmations: [
+        'Structure stacked cleanly! Now give me the bedroom, bath, and parking counts!',
+        'Storeys set! Room inventory next.',
+      ],
+    },
+    'rooms-count': {
+      prompts: [
+        'Bedrooms, attached baths, pooja room, covered parking—list every room worth building!',
+        'Tell me your exact room requirements—no dead hallways on my balance sheet!',
+      ],
+      confirmations: [
+        'Inventory recorded! Now choose the facade style that triples street appeal!',
+        'Rooms locked! Exterior style next.',
+      ],
+    },
+    'style-character': {
+      prompts: [
+        'Modern Box, Contemporary Indian, Courtyard, or Coastal—which look commands top valuation?!',
+        'Pick your exterior character—make it look twice as expensive as it cost!',
+      ],
+      confirmations: [
+        'Glorious choice!! One last thing: front doorway and ramp access!',
+        'Curb appeal locked! Entrance details next.',
+      ],
+    },
+    'entry-access': {
+      prompts: [
+        'Front doorway design and wheelchair ramp? Let us make the entrance unforgettable!',
+        'Pick your main door style and accessibility setup before I fire the solver!',
+      ],
+      confirmations: [
+        'Shovel ready, ledger full!! Shall I generate your 2D and 3D estate layouts right now?!',
+        'All specs inked! Ready to generate the designs?',
+      ],
+    },
+    'review-generate': {
+      prompts: [
+        'Every calculation checks out!! Say "generate" and watch peak civil engineering happen!',
+        'All numbers locked on the deed—say "yes, generate" to see our master plans!',
+      ],
+      confirmations: [
+        'Firing up the blueprint engine!! Prepare to witness peak estate ROI!!',
+        'Launching 2D and 3D concepts now—money waits for no man!!',
+      ],
+    },
+  },
+}
+
+const CHARACTER_WORKSPACE_PROMPTS: Record<string, Record<string, string[]>> = {
+  riya: {
+    '/workspace/directions': [
+      'Your generated directions are on deck. Compare structural fit scores and tell me which one survives.',
+    ],
+    '/workspace/plan': [
+      '2D plan view. Check corridor waste and room spans—say "open 3D massing" when verified.',
+    ],
+    '/workspace/massing': [
+      '3D massing model. Inspect roof overhangs and solar exposure, or say "open finishes".',
+    ],
+    '/workspace/utilities': [
+      'Utilities view—water, drainage, electrical coordination. Say "open finishes" once checked.',
+    ],
+    '/workspace/finishes': [
+      'Materials, BOQ cost, and solar savings. Ask for a breakdown or move to interior view.',
+    ],
+  },
+  kiki: {
+    '/workspace/directions': [
+      'Ooh… lots of house options! Just tell me which card looks coziest so we can click it…',
+    ],
+    '/workspace/plan': [
+      '2D floor plan… um, let me squint at room sizes for you, or say "open 3D massing".',
+    ],
+    '/workspace/massing': [
+      'Spinning the 3D house is oddly hypnotic… say "open utilities" or "open finishes" whenever.',
+    ],
+  },
+  aria: {
+    '/workspace/directions': [
+      'Here are your tailored villa directions, darling. Which silhouette catches your eye first?',
+    ],
+    '/workspace/plan': [
+      'Your bespoke 2D layout—notice how cleanly every room breathes. Ready for 3D massing?',
+    ],
+    '/workspace/massing': [
+      'Behold your 3D residence in sunlight. Shall we inspect bespoke finishes and solar next?',
+    ],
+  },
+  lloyd: {
+    '/workspace/directions': [
+      'Aha!! Look at these glorious estate concepts—ask me which design delivers maximum build efficiency!',
+    ],
+    '/workspace/plan': [
+      'Master 2D blueprint! Zero wasted square footage on my watch—say "open 3D massing" next!',
+    ],
+    '/workspace/massing': [
+      '3D structure ready for inspection!! Check that roof geometry—or say "open finishes" to count savings!',
+    ],
+    '/workspace/finishes': [
+      'Cost BOQ AND free rooftop solar power!! Let us check how much money we are saving right here!!',
+    ],
+  },
+}
+
+export function getPromptForCharacter(
+  question: GuidedQuestion,
+  characterId: string,
+  lastUsed?: string,
+): string {
+  const custom = CHARACTER_STEP_LINES[characterId]?.[question.id]?.prompts
+  return pickRandomVariation(custom?.length ? custom : question.prompts, lastUsed)
+}
+
+export function getConfirmForCharacter(
+  question: GuidedQuestion,
+  characterId: string,
+): string {
+  const custom = CHARACTER_STEP_LINES[characterId]?.[question.id]?.confirmations
+  return pickRandomVariation(custom?.length ? custom : question.confirmations)
+}
+
+export function getWorkspacePromptForCharacter(
+  pathname: string,
+  characterId: string,
+  lastUsed?: string,
+): string {
+  const custom = CHARACTER_WORKSPACE_PROMPTS[characterId]?.[pathname]
+  if (custom?.length) return pickRandomVariation(custom, lastUsed)
+  return getWorkspacePrompt(pathname, lastUsed)
+}
+
 const QUESTION_ACTION_MAP: Record<string, string[]> = {
   'project-name': ['set_project_name'],
   'plot-size': ['set_plot_size'],

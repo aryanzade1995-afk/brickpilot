@@ -14,8 +14,11 @@ registerHooks({
 
 const {
   BRIEF_QUESTIONS,
+  getConfirmForCharacter,
+  getPromptForCharacter,
   getQuestionForLocation,
   getWorkspacePrompt,
+  getWorkspacePromptForCharacter,
   pickRandomVariation,
   resolveNextQuestionIndex,
 } = await import('../src/lib/copilot/questionBank.ts')
@@ -132,9 +135,18 @@ test('All characters have distinct voices, expression metadata, and backed sprit
 
   for (const slot of CHARACTER_ROSTER) {
     if (!slot.available) continue
-    const file = resolve('public', CHARACTERS[slot.id].fullBodySrc.slice(1))
+    const char = CHARACTERS[slot.id]
+    const file = resolve('public', char.fullBodySrc.slice(1))
     assert.ok(existsSync(file), `missing sprite asset ${file}`)
+    for (const exprSrc of Object.values(char.expressionSprites || {})) {
+      if (!exprSrc) continue
+      const exprFile = resolve('public', exprSrc.slice(1))
+      assert.ok(existsSync(exprFile), `missing expression sprite asset ${exprFile}`)
+    }
   }
+  assert.ok(getPromptForCharacter(BRIEF_QUESTIONS[0], 'lloyd').includes('estate') || getPromptForCharacter(BRIEF_QUESTIONS[0], 'lloyd').includes('profit'))
+  assert.ok(getConfirmForCharacter(BRIEF_QUESTIONS[0], 'riya').length > 0)
+  assert.ok(getWorkspacePromptForCharacter('/workspace/finishes', 'lloyd').toLowerCase().includes('solar'))
 
   const parsed = extractEmotion('[emotion:dramatic] Wait—four whole Guntha?!')
   assert.equal(parsed.emotion, 'dramatic')
@@ -162,9 +174,9 @@ test('All characters have distinct voices, expression metadata, and backed sprit
   assert.equal(resolveServerCharacter('lloyd').ttsVoice, 'Puck')
   assert.equal(resolveServerCharacter('momo').emotionTags.dramatic, '[gasps]')
   assert.equal(resolveServerCharacter('riya').emotionTags.teasing, '[dry] [chuckle]')
-  assert.equal(resolveServerCharacter('kiki').emotionTags.thinking, '[yawn]')
+  assert.equal(resolveServerCharacter('kiki').emotionTags.thinking, '[sigh]')
   assert.equal(resolveServerCharacter('aria').emotionTags.teasing, '[playful] [whisper]')
-  assert.equal(resolveServerCharacter('lloyd').emotionTags.excited, '[excited] [chuckle]')
+  assert.equal(resolveServerCharacter('lloyd').emotionTags.excited, '[excited] [laughing]')
   assert.equal(resolveServerCharacter('unknown').id, 'momo')
   assert.equal(CHARACTER_ROSTER.length, 5)
   assert.ok(CHARACTER_ROSTER.every((c) => c.available))

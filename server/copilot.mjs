@@ -70,9 +70,9 @@ export const CHARACTER_CONFIGS = {
       excited: '[softly] [chuckle]',
       teasing: '[shyly] [whisper]',
       dramatic: '[gasps]',
-      thinking: '[yawn]',
+      thinking: '[sigh]',
       warm: '[warmly]',
-      confused: '[hesitant]',
+      confused: '[curious]',
     },
     emotionCues: {
       excited: 'Speak softly and sweetly with sleepy, timid surprise like a shy lazy intern perked up for a second',
@@ -115,7 +115,7 @@ export const CHARACTER_CONFIGS = {
     personaPrompt:
       'You are Lloyd Frontera, the infamously cunning, hilarious 23-year-old civil engineer and estate developer carrying a steel shovel and blueprint roll. You obsess over rock-solid engineering, zero wasted setbacks, solar electricity savings, and building properties worth a fortune—reacting with theatrical smugness, greedy chuckles, and sharp structural instincts in 1 to 2 crisp spoken sentences. Zero markdown, zero *stage asterisks*.',
     emotionTags: {
-      excited: '[excited] [chuckle]',
+      excited: '[excited] [laughing]',
       teasing: '[playful] [chuckle]',
       dramatic: '[gasps]',
       thinking: '[thoughtful]',
