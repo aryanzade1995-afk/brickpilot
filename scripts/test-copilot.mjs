@@ -144,7 +144,8 @@ test('All characters have distinct voices, expression metadata, and backed sprit
       assert.ok(existsSync(exprFile), `missing expression sprite asset ${exprFile}`)
     }
   }
-  assert.ok(getPromptForCharacter(BRIEF_QUESTIONS[0], 'lloyd').includes('estate') || getPromptForCharacter(BRIEF_QUESTIONS[0], 'lloyd').includes('profit'))
+  const lloydPrompt = getPromptForCharacter(BRIEF_QUESTIONS[0], 'lloyd')
+  assert.ok(lloydPrompt.includes('estate') || lloydPrompt.includes('profit'))
   assert.ok(getConfirmForCharacter(BRIEF_QUESTIONS[0], 'riya').length > 0)
   assert.ok(getWorkspacePromptForCharacter('/workspace/finishes', 'lloyd').toLowerCase().includes('solar'))
 

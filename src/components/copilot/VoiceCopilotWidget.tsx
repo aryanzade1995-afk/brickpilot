@@ -230,22 +230,20 @@ export function VoiceCopilotWidget() {
     [setSearchParams],
   )
 
-  const currentQuestion = useMemo(() => {
-    if (pathname !== '/workspace') return null
+  const activeQuestionIndex = useMemo(() => {
+    if (pathname !== '/workspace') return 0
     const byIndex = BRIEF_QUESTIONS[questionIndex]
-    if (byIndex && byIndex.step === step && (byIndex.sub ?? 0) === sub) return byIndex
-    return getQuestionForLocation(pathname, step, sub)
-  }, [pathname, step, sub, questionIndex])
-
-  useEffect(() => {
-    if (pathname !== '/workspace') return
-    const current = BRIEF_QUESTIONS[questionIndex]
-    if (current && current.step === step && (current.sub ?? 0) === sub) return
+    if (byIndex && byIndex.step === step && (byIndex.sub ?? 0) === sub) return questionIndex
     const matchingIdx = BRIEF_QUESTIONS.findIndex(
       (q) => q.step === step && (q.sub ?? 0) === sub,
     )
-    if (matchingIdx >= 0) setQuestionIndex(matchingIdx)
+    return matchingIdx >= 0 ? matchingIdx : 0
   }, [pathname, step, sub, questionIndex])
+
+  const currentQuestion = useMemo(() => {
+    if (pathname !== '/workspace') return null
+    return BRIEF_QUESTIONS[activeQuestionIndex] ?? getQuestionForLocation(pathname, step, sub)
+  }, [pathname, step, sub, activeQuestionIndex])
 
   const speakBrowserFallback = useCallback(
     (text: string, targetEmotion: CopilotEmotion, seq: number) => {
@@ -451,7 +449,7 @@ export function VoiceCopilotWidget() {
       }, 900)
       return () => clearTimeout(timer)
     }
-  }, [isVisible, open, guidedActive, pathname, currentQuestion, brief, step, sub, setBriefStep, speak, triggerReaction])
+  }, [isVisible, open, guidedActive, pathname, currentQuestion, brief, step, sub, setBriefStep, speak, triggerReaction, character.id])
 
   const sendCommand = useCallback(
     async (payload: { transcript?: string; audioBase64?: string; mimeType?: string }) => {
