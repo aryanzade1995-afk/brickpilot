@@ -704,7 +704,7 @@ export function VoiceCopilotWidget() {
     >
       {open ? (
         <section
-          aria-label={`${character.name}, Anime Voice Companion`}
+          aria-label={`${character.name}, Studio Voice Companion`}
           className="pointer-events-auto flex flex-col items-end gap-1.5"
         >
           {/* Minimal Top Header Bar (Character Switcher + Mute + Close) */}
@@ -758,7 +758,7 @@ export function VoiceCopilotWidget() {
             {menuOpen && (
               <div
                 role="menu"
-                aria-label="Choose anime studio companion"
+                aria-label="Choose studio companion"
                 className="absolute right-0 top-full mt-1.5 z-50 w-60 rounded-lg border border-line-strong bg-bg-raised p-1.5 shadow-xl space-y-0.5"
               >
                 {CHARACTER_ROSTER.map((slot) => {

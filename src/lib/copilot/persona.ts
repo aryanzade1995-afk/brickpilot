@@ -55,10 +55,10 @@ export const CHARACTERS: Record<CharacterId, CharacterProfile> = {
   },
   riya: {
     id: 'riya',
-    name: 'Riya-senpai',
+    name: 'Rei-senpai',
     title: 'Lead Architect',
-    tagline: 'Dry witty senior architect',
-    greeting: 'Riya here. Give me your project name and plot numbers cleanly—I hate wasting setbacks.',
+    tagline: 'Cool deadpan senior architect',
+    greeting: 'Rei here. Give me your project name and plot numbers cleanly—I hate wasting setbacks.',
     fullBodySrc: '/copilot/riya-fullbody.webp',
     reactions: {
       standing: { badge: '📐', label: 'On duty', mark: '', poseClass: 'translate-y-0 rotate-0 scale-100', rate: 0.97, pitch: 0.96 },
@@ -73,10 +73,10 @@ export const CHARACTERS: Record<CharacterId, CharacterProfile> = {
   },
   kiki: {
     id: 'kiki',
-    name: 'Kiki',
+    name: 'Nemu',
     title: 'Sleepy Intern',
     tagline: 'Shy lazy slacker intern',
-    greeting: 'U-um… hi, I am Kiki. Tell me what to name your home so I can wrap up before my coffee gets cold…?',
+    greeting: 'U-um… hi, I am Nemu. Tell me what to name your home so I can wrap up before my coffee gets cold…?',
     fullBodySrc: '/copilot/kiki-fullbody.webp',
     reactions: {
       standing: { badge: '☕', label: 'Sleepy', mark: '', poseClass: 'translate-y-0 rotate-0 scale-100', rate: 0.94, pitch: 1.06 },
@@ -91,10 +91,10 @@ export const CHARACTERS: Record<CharacterId, CharacterProfile> = {
   },
   aria: {
     id: 'aria',
-    name: 'Aria',
+    name: 'Vivienne',
     title: 'Studio CEO',
-    tagline: 'Alluring charismatic CEO',
-    greeting: 'Hello, darling. I am Aria—name your dream estate and let us make every line unforgettable.',
+    tagline: 'Alluring luxury studio CEO',
+    greeting: 'Hello, darling. I am Vivienne—name your dream estate and let us make every line unforgettable.',
     fullBodySrc: '/copilot/aria-fullbody.webp',
     reactions: {
       standing: { badge: '🖋️', label: 'Poised', mark: '', poseClass: 'translate-y-0 rotate-0 scale-100', rate: 0.94, pitch: 0.97 },
@@ -130,10 +130,10 @@ export const CHARACTERS: Record<CharacterId, CharacterProfile> = {
 
 /** Ordered roster including sprite readiness across all studio companions. */
 export const CHARACTER_ROSTER: PlannedCharacterSlot[] = [
-  { id: 'momo', name: 'Momo', title: 'Blueprint Buddy', tagline: 'Upbeat anime studio intern', available: true },
-  { id: 'riya', name: 'Riya-senpai', title: 'Lead Architect', tagline: 'Dry witty senior architect', available: true },
-  { id: 'kiki', name: 'Kiki', title: 'Sleepy Intern', tagline: 'Shy lazy slacker intern', available: true },
-  { id: 'aria', name: 'Aria', title: 'Studio CEO', tagline: 'Alluring charismatic CEO', available: true },
+  { id: 'momo', name: 'Momo', title: 'Blueprint Buddy', tagline: 'Bouncy playful studio intern', available: true },
+  { id: 'riya', name: 'Rei-senpai', title: 'Lead Architect', tagline: 'Cool deadpan senior architect', available: true },
+  { id: 'kiki', name: 'Nemu', title: 'Sleepy Intern', tagline: 'Shy lazy slacker intern', available: true },
+  { id: 'aria', name: 'Vivienne', title: 'Studio CEO', tagline: 'Alluring luxury studio CEO', available: true },
   { id: 'lloyd', name: 'Lloyd Frontera', title: 'Estate Schemer', tagline: 'Greedy civil engineer noble', available: true },
 ]
 

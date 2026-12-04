@@ -150,6 +150,11 @@ test('All characters have distinct voices, expression metadata, and backed sprit
   assert.equal(pickPreferredVoice(voices, 'en', 'male')?.name, 'Microsoft Prabhat Online (Natural)')
   assert.equal(pickPreferredFemaleVoice(voices, 'hi')?.name, 'Microsoft Swara')
 
+  assert.equal(resolveServerCharacter('momo').name, 'Momo')
+  assert.equal(resolveServerCharacter('riya').name, 'Rei-senpai')
+  assert.equal(resolveServerCharacter('kiki').name, 'Nemu')
+  assert.equal(resolveServerCharacter('aria').name, 'Vivienne')
+  assert.equal(resolveServerCharacter('lloyd').name, 'Lloyd Frontera')
   assert.equal(resolveServerCharacter('momo').ttsVoice, 'Zephyr')
   assert.equal(resolveServerCharacter('riya').ttsVoice, 'Kore')
   assert.equal(resolveServerCharacter('kiki').ttsVoice, 'Leda')
