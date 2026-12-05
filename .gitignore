@@ -29,6 +29,7 @@ dist-ssr
 *.sw?
 .shots/
 server/.env
+server/.tts-cache/
 output/
 outputs/
 __pycache__/

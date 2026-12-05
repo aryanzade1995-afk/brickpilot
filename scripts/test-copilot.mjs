@@ -163,16 +163,39 @@ test('All characters have distinct voices, expression metadata, and backed sprit
   assert.equal(pickPreferredVoice(voices, 'en', 'male')?.name, 'Microsoft Prabhat Online (Natural)')
   assert.equal(pickPreferredFemaleVoice(voices, 'hi')?.name, 'Microsoft Swara')
 
+  const richVoices = [
+    { lang: 'en-IN', name: 'Microsoft Neerja Online (Natural)' },
+    { lang: 'en-GB', name: 'Microsoft Sonia Online (Natural)' },
+    { lang: 'en-GB', name: 'Google UK English Female' },
+    { lang: 'en-AU', name: 'Microsoft Natasha Online (Natural)' },
+    { lang: 'en-IN', name: 'Microsoft Prabhat Online (Natural)' },
+  ]
+  const pickedNamed = ['momo', 'riya', 'kiki', 'aria', 'lloyd'].map(
+    (id) => pickPreferredVoice(richVoices, 'en', id === 'lloyd' ? 'male' : 'female', id)?.name,
+  )
+  assert.equal(new Set(pickedNamed).size, 5)
+
+  const genericFemalePool = [
+    { lang: 'en-US', name: 'Female Voice A' },
+    { lang: 'en-US', name: 'Female Voice B' },
+    { lang: 'en-US', name: 'Female Voice C' },
+    { lang: 'en-US', name: 'Female Voice D' },
+  ]
+  const pickedGeneric = ['momo', 'riya', 'kiki', 'aria'].map(
+    (id) => pickPreferredVoice(genericFemalePool, 'en', 'female', id)?.name,
+  )
+  assert.equal(new Set(pickedGeneric).size, 4)
+
   assert.equal(resolveServerCharacter('momo').name, 'Momo')
   assert.equal(resolveServerCharacter('riya').name, 'Rei-senpai')
   assert.equal(resolveServerCharacter('kiki').name, 'Nemu')
   assert.equal(resolveServerCharacter('aria').name, 'Vivienne')
   assert.equal(resolveServerCharacter('lloyd').name, 'Lloyd Frontera')
   assert.equal(resolveServerCharacter('momo').ttsVoice, 'Zephyr')
-  assert.equal(resolveServerCharacter('riya').ttsVoice, 'Kore')
+  assert.equal(resolveServerCharacter('riya').ttsVoice, 'Erinome')
   assert.equal(resolveServerCharacter('kiki').ttsVoice, 'Leda')
-  assert.equal(resolveServerCharacter('aria').ttsVoice, 'Aoede')
-  assert.equal(resolveServerCharacter('lloyd').ttsVoice, 'Puck')
+  assert.equal(resolveServerCharacter('aria').ttsVoice, 'Gacrux')
+  assert.equal(resolveServerCharacter('lloyd').ttsVoice, 'Fenrir')
   assert.equal(resolveServerCharacter('momo').emotionTags.dramatic, '[gasps]')
   assert.equal(resolveServerCharacter('riya').emotionTags.teasing, '[dry] [chuckle]')
   assert.equal(resolveServerCharacter('kiki').emotionTags.thinking, '[sigh]')

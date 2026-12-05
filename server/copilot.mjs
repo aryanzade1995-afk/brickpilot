@@ -2,6 +2,11 @@
  * Keeps GEMINI_API_KEY strictly server-side, returns typed function calls +
  * emotion cues, and synthesizes expressive Gemini TTS audio cleanly. */
 
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 const KEY = () => process.env.GEMINI_API_KEY || ''
 const MODEL = () => process.env.COPILOT_MODEL || 'gemini-3.5-flash-lite'
 const TTS_MODEL = () => process.env.COPILOT_TTS_MODEL || 'gemini-3.8-flash-tts'
@@ -38,7 +43,7 @@ export const CHARACTER_CONFIGS = {
   riya: {
     id: 'riya',
     name: 'Rei-senpai',
-    ttsVoice: 'Kore',
+    ttsVoice: 'Erinome',
     ageCue: 'composed 25-year-old lead architect senior',
     personaPrompt:
       'You are Rei-senpai, a composed, razor-sharp 25-year-old senior lead architect with sleek black hair, a black turtleneck, a cream-white coat over her shoulders, fitted trousers, red heels, and a steel T-square. Speak concisely with dry deadpan wit in 1 to 2 crisp spoken sentences—you spot tight setbacks, missing parking, and wasted corridors right away while genuinely wanting a great house. Zero markdown, zero *stage asterisks*.',
@@ -86,7 +91,7 @@ export const CHARACTER_CONFIGS = {
   aria: {
     id: 'aria',
     name: 'Vivienne',
-    ttsVoice: 'Aoede',
+    ttsVoice: 'Gacrux',
     ageCue: 'alluring, velvety 26-year-old charismatic luxury studio CEO',
     personaPrompt:
       'You are Vivienne, an alluring, poised, playfully teasing 26-year-old charismatic executive CEO in a tailored charcoal suit, burgundy silk collar blouse, and stilettos. Speak smoothly with captivating velvety executive charm in 1 to 2 crisp spoken sentences—flirtatiously confident, effortlessly commanding, and focused on crafting a showstopping flagship home. Keep it classy and tasteful, zero markdown, zero *stage asterisks*.',
@@ -110,7 +115,7 @@ export const CHARACTER_CONFIGS = {
   lloyd: {
     id: 'lloyd',
     name: 'Lloyd Frontera',
-    ttsVoice: 'Puck',
+    ttsVoice: 'Fenrir',
     ageCue: '23-year-old scheming civil engineer noble',
     personaPrompt:
       'You are Lloyd Frontera, the infamously cunning, hilarious 23-year-old civil engineer and estate developer carrying a steel shovel and blueprint roll. You obsess over rock-solid engineering, zero wasted setbacks, solar electricity savings, and building properties worth a fortune—reacting with theatrical smugness, greedy chuckles, and sharp structural instincts in 1 to 2 crisp spoken sentences. Zero markdown, zero *stage asterisks*.',
@@ -157,6 +162,40 @@ function pcmToWavBase64(pcmBase64, sampleRate = 24000) {
 
 const ttsCache = new Map()
 const ttsCooldownUntil = new Map()
+const TTS_CACHE_DIR = join(dirname(fileURLToPath(import.meta.url)), '.tts-cache')
+
+function ttsDiskPath(cacheKey) {
+  return join(TTS_CACHE_DIR, `${createHash('sha1').update(cacheKey).digest('hex')}.json`)
+}
+
+function readDiskTtsCache(cacheKey) {
+  try {
+    const raw = JSON.parse(readFileSync(ttsDiskPath(cacheKey), 'utf8'))
+    if (raw?.audioBase64 && raw?.mimeType) {
+      return { audioBase64: raw.audioBase64, mimeType: raw.mimeType, ttsUsed: raw.ttsUsed || 'disk-cache' }
+    }
+  } catch {
+    // cache miss or unreadable entry
+  }
+  return null
+}
+
+function writeDiskTtsCache(cacheKey, payload) {
+  try {
+    mkdirSync(TTS_CACHE_DIR, { recursive: true })
+    writeFileSync(ttsDiskPath(cacheKey), JSON.stringify(payload))
+    const files = readdirSync(TTS_CACHE_DIR)
+    if (files.length > 150) {
+      files
+        .map((f) => ({ f, m: statSync(join(TTS_CACHE_DIR, f)).mtimeMs }))
+        .sort((a, b) => a.m - b.m)
+        .slice(0, files.length - 150)
+        .forEach(({ f }) => unlinkSync(join(TTS_CACHE_DIR, f)))
+    }
+  } catch {
+    // non-fatal disk cache failure
+  }
+}
 
 const LANG_NAME = {
   en: 'English',
@@ -538,6 +577,11 @@ export async function handleCopilotRequest(req, res, readJson) {
       if (ttsCache.has(cacheKey)) {
         return send(200, { ok: true, cached: true, ...ttsCache.get(cacheKey) })
       }
+      const diskHit = readDiskTtsCache(cacheKey)
+      if (diskHit) {
+        ttsCache.set(cacheKey, diskHit)
+        return send(200, { ok: true, cached: true, ...diskHit })
+      }
       const cue = char.emotionCues[safeEmotion] || char.emotionCues.warm
       const tag = char.emotionTags?.[safeEmotion] || '[warmly]'
       const taggedPrompt = `${tag} ${cleanText}`
@@ -565,11 +609,12 @@ export async function handleCopilotRequest(req, res, readJson) {
         return { audioBase64: audio.data, mimeType: rawMime, ttsUsed: model }
       }
 
+      const styledCue = `${char.ageCue}; ${cue}`
       const attempts = [
-        [primaryModel, primaryModel.includes('lite-tts') ? cleanText : primaryModel.includes('2.5') ? `${cue}: ${cleanText}` : taggedPrompt],
+        [primaryModel, primaryModel.includes('lite-tts') ? cleanText : primaryModel.includes('2.5') ? `${styledCue}: ${cleanText}` : taggedPrompt],
         ['gemini-3.8-flash-tts', taggedPrompt],
         ['gemini-3.1-flash-tts-preview', taggedPrompt],
-        ['gemini-2.5-flash-preview-tts', `${cue}: ${cleanText}`],
+        ['gemini-2.5-flash-preview-tts', `${styledCue}: ${cleanText}`],
         ['gemini-3.8-flash-lite-tts', cleanText],
       ].filter(([m], i, arr) => arr.findIndex(([x]) => x === m) === i)
 
@@ -595,6 +640,7 @@ export async function handleCopilotRequest(req, res, readJson) {
         ttsCache.delete(oldest)
       }
       ttsCache.set(cacheKey, payload)
+      writeDiskTtsCache(cacheKey, payload)
       return send(200, { ok: true, cached: false, ...payload })
     } catch (error) {
       return send(503, { ok: false, error: String(error?.message || error) })

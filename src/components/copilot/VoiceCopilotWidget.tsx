@@ -246,7 +246,7 @@ export function VoiceCopilotWidget() {
   }, [pathname, step, sub, activeQuestionIndex])
 
   const speakBrowserFallback = useCallback(
-    (text: string, targetEmotion: CopilotEmotion, seq: number) => {
+    (text: string, targetEmotion: CopilotEmotion, seq: number, targetChar = character) => {
       if (seq !== speechSeqRef.current || typeof window === 'undefined' || !('speechSynthesis' in window)) {
         return
       }
@@ -254,9 +254,14 @@ export function VoiceCopilotWidget() {
         window.speechSynthesis.cancel()
         const utter = new SpeechSynthesisUtterance(text)
         utter.lang = SPEECH_LANG[language] || 'en-IN'
-        const voice = pickPreferredVoice(window.speechSynthesis.getVoices(), language, character.gender || 'female')
+        const voice = pickPreferredVoice(
+          window.speechSynthesis.getVoices(),
+          language,
+          targetChar.gender || 'female',
+          targetChar.id,
+        )
         if (voice) utter.voice = voice
-        const meta = character.reactions[targetEmotion] || character.reactions.warm
+        const meta = targetChar.reactions[targetEmotion] || targetChar.reactions.warm
         utter.rate = meta.rate
         utter.pitch = meta.pitch
         utter.onstart = () => {
@@ -274,14 +279,15 @@ export function VoiceCopilotWidget() {
         if (seq === speechSeqRef.current) setSpeaking(false)
       }
     },
-    [language, character.gender, character.reactions],
+    [language, character],
   )
 
   const speak = useCallback(
     (text: string, targetEmotion: CopilotEmotion = 'warm', actionChips?: string[], overrideCharacterId?: string) => {
       stopSpeech()
       const mySeq = speechSeqRef.current
-      const activeCharId = overrideCharacterId || character.id
+      const activeChar = (overrideCharacterId ? CHARACTERS[overrideCharacterId as keyof typeof CHARACTERS] : null) || character
+      const activeCharId = activeChar.id
       setEmotion(targetEmotion)
       pushTurn({ role: 'assistant', text, emotion: targetEmotion, chips: actionChips })
       if (muted || typeof window === 'undefined') return
@@ -297,7 +303,8 @@ export function VoiceCopilotWidget() {
         audio.pause()
         audio.muted = false
         audio.src = audioUrl
-        audio.playbackRate = 1
+        audio.preservesPitch = activeChar.audioPlayback.preservesPitch
+        audio.playbackRate = activeChar.audioPlayback.rate
         audio.onended = () => {
           if (mySeq === speechSeqRef.current) setSpeaking(false)
         }
@@ -306,7 +313,7 @@ export function VoiceCopilotWidget() {
           setTtsPending(false)
           setSpeaking(false)
           setUsingBrowserFallback(true)
-          speakBrowserFallback(text, targetEmotion, mySeq)
+          speakBrowserFallback(text, targetEmotion, mySeq, activeChar)
         }
         setTtsPending(false)
         setUsingBrowserFallback(false)
@@ -320,7 +327,7 @@ export function VoiceCopilotWidget() {
             setError('Browser paused autoplay—tap Speak or Book to play voice.')
           }
           setUsingBrowserFallback(true)
-          speakBrowserFallback(text, targetEmotion, mySeq)
+          speakBrowserFallback(text, targetEmotion, mySeq, activeChar)
         })
       }
 
@@ -370,11 +377,11 @@ export function VoiceCopilotWidget() {
           if (mySeq !== speechSeqRef.current || (err as Error)?.name === 'AbortError' || controller.signal.aborted) return
           setTtsPending(false)
           setUsingBrowserFallback(true)
-          speakBrowserFallback(text, targetEmotion, mySeq)
+          speakBrowserFallback(text, targetEmotion, mySeq, activeChar)
         }
       })()
     },
-    [character.id, language, muted, pushTurn, speakBrowserFallback, stopSpeech],
+    [character, language, muted, pushTurn, speakBrowserFallback, stopSpeech],
   )
 
   const stateSnapshot = useMemo(
@@ -947,7 +954,7 @@ export function VoiceCopilotWidget() {
 
           {usingBrowserFallback && !muted && (
             <p className="rounded border border-line bg-bg-raised/90 px-2 py-0.5 text-[0.62rem] text-ink-dim">
-              Browser fallback voice (Gemini TTS busy)
+              Browser voice fallback (Gemini TTS quota reached)
             </p>
           )}
           {/* Live Mic Interim / Error Notice (only while actively listening or on error) */}
