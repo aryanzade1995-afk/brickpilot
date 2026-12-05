@@ -227,6 +227,7 @@ function DirectionRender({ plan, planId, seed, label, elements }: { plan: Design
   const result = useBlender((s) => s.directionRenders[key])
   const preview = useBlender((s) => s.previews[key])
   const retryPreview=useBlender(s=>s.previewDirections)
+  const clearPreview=useBlender(s=>s.clearPreview)
   const [brokenSrc, setBrokenSrc] = useState<string | null>(null)
   const imgSrc = result?.files.hero ?? preview?.heroPreview
   const showImage = Boolean(imgSrc && brokenSrc !== imgSrc)
@@ -256,7 +257,7 @@ function DirectionRender({ plan, planId, seed, label, elements }: { plan: Design
             ? <div className="w-full"><RenderProgress progress={preview?.progress} label={preview?.phase || 'Building this villa in Blender…'} /></div>
             : preview.status === 'unavailable' ? `3D render unavailable: ${preview.phase}`
               : `The render stopped: ${preview.error ?? preview.phase}`}
-        {((brokenSrc && brokenSrc === imgSrc) || (preview&&['failed','unavailable'].includes(preview.status)))&&<button type="button" className="mt-3 min-h-11 border border-line px-4 py-2 text-sm text-ink hover:bg-bg" onClick={()=>{ setBrokenSrc(null); void retryPreview([{plan,seed}],true) }}>{translateUi('Retry this render')}</button>}
+        {((brokenSrc && brokenSrc === imgSrc) || (preview&&['failed','unavailable'].includes(preview.status)))&&<button type="button" className="mt-3 min-h-11 border border-line px-4 py-2 text-sm text-ink hover:bg-bg" onClick={()=>{ if (brokenSrc) clearPreview(planId, seed); setBrokenSrc(null); void retryPreview([{plan,seed}],true) }}>{translateUi('Retry this render')}</button>}
       </div>
     )}
     <p className="px-5 py-2.5 font-mono text-[0.65rem] uppercase tracking-[0.08em] text-ink-faint">{translateUi(result ? 'Visualisation · Blender · ' : '')}{translateUi(elements.join(' · '))}</p>

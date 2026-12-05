@@ -543,3 +543,20 @@ test('an image from a different plan is rejected rather than attached to the car
   assert.match(useBlender.getState().previews[key].error,/does not match/)
  }finally{globalThis.fetch=original}
 })
+
+test('expired pre-restart previews (404 Generation no longer available) re-queue cleanly once',async()=>{
+ reset();const key=directionRenderKey(id,result.seed),original=globalThis.fetch,posts=[]
+ useBlender.setState({previews:{[key]:{planId:id,seed:result.seed,jobId:'expired-job',status:'generating',phase:'Rendering'}}})
+ globalThis.fetch=async(url,options)=>{
+  if(url.endsWith('/expired-job')) return new Response(JSON.stringify({error:'Generation no longer available'}),{status:404,headers:{'content-type':'application/json'}})
+  if(url.endsWith('/health')) return respond({available:true})
+  if(options?.method==='POST'){posts.push(JSON.parse(options.body));return respond({id:'fresh-job',status:'queued',phase:'Queued',debug:[]})}
+  return respond({id:'fresh-job',status:'complete',phase:'Ready',directionImage:{planId:id,seed:result.seed,finishSignature:result.finishSignature,url:'/api/villas/fresh-job/preview/hero'},debug:[]})
+ }
+ try{
+  await useBlender.getState().previewDirections([{plan,seed:result.seed}])
+  assert.equal(posts.length,1)
+  assert.equal(useBlender.getState().previews[key].status,'complete')
+  assert.equal(useBlender.getState().previews[key].jobId,'fresh-job')
+ }finally{globalThis.fetch=original}
+})

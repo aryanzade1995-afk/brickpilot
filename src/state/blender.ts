@@ -32,12 +32,14 @@ type State = {
   ensureForPlan: (plan: Design, preferredSeed?: number) => Promise<void>
   /** render each direction exactly as shown (its own seed, no look-alike retries) */
   previewDirections: (items: { plan: Design; seed: number }[], retryFailed?: boolean) => Promise<void>
+  clearPreview: (planId: string, seed: number) => void
   resume: () => Promise<void>
 }
 let previewPoll: Promise<void> | undefined
 const checkedCompleted=new Set<string>()
 let polling = false
 const starting = new Set<string>()
+const isExpiredError = (message?: string | null) => Boolean(message && /no longer available/i.test(message))
 const active = (job: Job | null) => Boolean(job && !['complete', 'failed'].includes(job.status))
 async function readResponse(response: Response) {
   let data: { error?: string } | null = null
@@ -128,6 +130,10 @@ export const useBlender = create<State>()(persist((set, get) => {
           } catch (error) {
             const attempts=(failures.get(key)??0)+1;failures.set(key,attempts)
             const message=error instanceof Error?error.message:'Could not load the render'
+            if(isExpiredError(message)){
+              const next={...get().previews};delete next[key];set({previews:next})
+              return
+            }
             if(attempts>=3||message.includes('does not match'))setPreview(key,{...preview,status:'failed',phase:'Stopped',error:message})
             else setPreview(key,{...preview,phase:'Reconnecting to the render service…'})
           }
@@ -192,9 +198,40 @@ export const useBlender = create<State>()(persist((set, get) => {
       }
       await Promise.all([poll(),pollPreviews()])
     },
+    clearPreview: (planId, seed) => {
+      const key = directionRenderKey(planId, seed)
+      const nextPreviews = { ...get().previews }
+      const nextRenders = { ...get().directionRenders }
+      delete nextPreviews[key]
+      delete nextRenders[key]
+      set({ previews: nextPreviews, directionRenders: nextRenders })
+    },
     previewDirections: async (items,retryFailed=false) => {
       const keyed = items.map(item => { const id = createBuildingModel(item.plan).planId
         return { ...item, id, key: directionRenderKey(id, item.seed) } })
+      const submitMissing = async () => {
+        const wanted = [...new Map(keyed.map(item => [item.key, item])).values()]
+          .filter(({ key }) => !get().directionRenders[key] && (!get().previews[key] || retryFailed && ['failed','unavailable'].includes(get().previews[key].status)))
+        if (!wanted.length) return false
+        for (const { id, key, seed } of wanted) setPreview(key, { planId: id, seed, status: 'queued', phase: 'Waiting for Blender' })
+        let note = ''
+        try {
+          const response = await fetch('/api/villas/health')
+          const health = response.ok ? await response.json() : { available: false, note: 'The generation service is not running.' }
+          if (!health.available) note = health.note || 'Blender is unavailable on this computer.'
+        } catch { note = 'The generation service is not running.' }
+        await Promise.all(wanted.map(async ({ id, key, plan, seed }) => {
+          if (note) { setPreview(key, { planId: id, seed, status: 'unavailable', phase: note }); return }
+          try {
+            const job = await readResponse(await fetch('/api/villas', { method: 'POST', headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ plan, seed, quality: 'preview', exact: true, directionPreview:true }) }))
+            setPreview(key, { planId: id, seed, status: 'queued', phase: job.phase, jobId: job.id })
+          } catch (error) {
+            setPreview(key, { planId: id, seed, status: 'failed', phase: 'Stopped', error: error instanceof Error ? error.message : 'Could not start generation' })
+          }
+        }))
+        return true
+      }
       // Reconcile saved failures with completed server-side recovery, without
       // creating jobs on navigation. Only an explicit retry may resubmit.
       for(const {key} of keyed){
@@ -204,29 +241,20 @@ export const useBlender = create<State>()(persist((set, get) => {
           const fresh=await readResponse(await fetch(`/api/villas/${preview.jobId}`))
           if(fresh.status!=='failed'&&get().previews[key]?.jobId===preview.jobId)
             setPreview(key,{...preview,status:'queued',phase:fresh.phase,error:undefined})
-        }catch{/* Retain the failure and its explicit retry control. */}
-      }
-      const wanted = [...new Map(keyed.map(item => [item.key, item])).values()]
-        .filter(({ key }) => !get().directionRenders[key] && (!get().previews[key] || retryFailed && ['failed','unavailable'].includes(get().previews[key].status)))
-      if (!wanted.length) { await pollPreviews(); return }
-      for (const { id, key, seed } of wanted) setPreview(key, { planId: id, seed, status: 'queued', phase: 'Waiting for Blender' })
-      let note = ''
-      try {
-        const response = await fetch('/api/villas/health')
-        const health = response.ok ? await response.json() : { available: false, note: 'The generation service is not running.' }
-        if (!health.available) note = health.note || 'Blender is unavailable on this computer.'
-      } catch { note = 'The generation service is not running.' }
-      await Promise.all(wanted.map(async ({ id, key, plan, seed }) => {
-        if (note) { setPreview(key, { planId: id, seed, status: 'unavailable', phase: note }); return }
-        try {
-          const job = await readResponse(await fetch('/api/villas', { method: 'POST', headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ plan, seed, quality: 'preview', exact: true, directionPreview:true }) }))
-          setPreview(key, { planId: id, seed, status: 'queued', phase: job.phase, jobId: job.id })
-        } catch (error) {
-          setPreview(key, { planId: id, seed, status: 'failed', phase: 'Stopped', error: error instanceof Error ? error.message : 'Could not start generation' })
+        }catch(err){
+          if(err instanceof Error && isExpiredError(err.message)){
+            const next={...get().previews};delete next[key];set({previews:next})
+          }
         }
-      }))
+      }
+      const hadPendingExpiredCheck = keyed.some(({ key }) => !get().directionRenders[key] && get().previews[key]?.jobId && !['complete', 'failed'].includes(get().previews[key].status))
+      const submitted = await submitMissing()
       await pollPreviews()
+      // If a persisted pre-restart preview job returned 404 ("Generation no longer available"),
+      // pollPreviews cleared it cleanly; requeue it once now so cards never stall on dead IDs.
+      if (!submitted && hadPendingExpiredCheck) {
+        if (await submitMissing()) await pollPreviews()
+      }
     },
     ensureForPlan: async (plan, preferredSeed) => {
       const id = createBuildingModel(plan).planId
@@ -255,7 +283,7 @@ export const useBlender = create<State>()(persist((set, get) => {
         return
       }
       if(preview&&(preview.jobId||preview.status==='unavailable')&&['failed','unavailable'].includes(preview.status)){
-        if (preview.phase?.includes('Set BLENDER_BIN') || preview.error?.includes('Set BLENDER_BIN')) {
+        if (preview.phase?.includes('Set BLENDER_BIN') || preview.error?.includes('Set BLENDER_BIN') || isExpiredError(preview.error)) {
           set({ error: null })
         } else {
           if(active(get().job))return
@@ -317,14 +345,15 @@ export const useBlender = create<State>()(persist((set, get) => {
     const saved = persisted as Partial<State> | undefined
     const interrupted = saved?.job?.status === 'submitting' && !saved.job.id
     const previews = Object.fromEntries(Object.entries(saved?.previews ?? {}).filter(([key, p]) =>
-      typeof p?.planId === 'string' && Number.isSafeInteger(p.seed) && key === directionRenderKey(p.planId, p.seed) && p.status !== 'unavailable')
+      typeof p?.planId === 'string' && Number.isSafeInteger(p.seed) && key === directionRenderKey(p.planId, p.seed) && p.status !== 'unavailable' && !isExpiredError(p.error))
       .map(([key, p]): [string, Preview] => [key, !p.jobId && ['queued', 'generating', 'rendering'].includes(p.status)
         ? { ...p, status: 'failed', phase: 'Request interrupted', error: 'The preview request was interrupted before a job was created.' }
         : p]))
+    const expiredSavedJob = isExpiredError(saved?.error) || isExpiredError(saved?.job?.error)
     return { ...current, baseModels:saved?.baseModels??{},previews, accepted: saved?.accepted ?? {}, directionRenders: saved?.directionRenders ?? {},
       selectionKey: saved?.selectionKey ?? null, sourcePlanId: saved?.sourcePlanId ?? null,
-      job: interrupted ? { ...saved.job!, status: 'failed' } : saved?.job ?? null,
-      error: interrupted ? 'Generation request was interrupted. Try again.' : saved?.job?.status === 'failed'
+      job: interrupted ? { ...saved.job!, status: 'failed' } : expiredSavedJob ? null : saved?.job ?? null,
+      error: interrupted ? 'Generation request was interrupted. Try again.' : !expiredSavedJob && saved?.job?.status === 'failed'
         ? saved.error || saved.job.error || 'The 3D model could not be prepared. Retry the selected design.' : null }
   },
 }))

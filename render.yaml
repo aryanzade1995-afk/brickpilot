@@ -5,6 +5,7 @@ services:
   - type: web
     name: brickpilot
     runtime: docker
+    region: oregon
     plan: free
     healthCheckPath: /api/render/health
     autoDeploy: true
