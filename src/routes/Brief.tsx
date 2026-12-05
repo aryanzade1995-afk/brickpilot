@@ -1,7 +1,7 @@
 import { translate as translateUi, useLanguage } from '@/lib/i18n/index.ts'
 import { HouseIdeaPreview } from './brief/HouseIdeaPreview.tsx'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, RotateCcw, Sparkles } from 'lucide-react'
 import { BRIEF_STEPS } from '@/lib/model/brief.ts'
 import { useStudio } from '@/state/studio.ts'
@@ -66,14 +66,22 @@ export function Brief() {
     observer.observe(rail.current)
     return () => observer.disconnect()
   }, [])
-  const [step, setStepState] = useState(0)
-  const [sub, setSub] = useState(0)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const rawStep = Number(searchParams.get('step') ?? 0)
+  const rawSub = Number(searchParams.get('sub') ?? 0)
+  const step = Number.isInteger(rawStep) && rawStep >= 0 && rawStep < BRIEF_STEPS.length ? rawStep : 0
+  const sub = Number.isInteger(rawSub) && rawSub >= 0 ? rawSub : 0
   useLayoutEffect(()=>{window.scrollTo({top:0,behavior:'instant'})},[step,sub])
   /** changing the top-level step always starts at its first sub-step */
   const setStep = (s: number, subStep = 0) => {
-    setStepState(s)
-    setSub(subStep)
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      next.set('step', String(s))
+      next.set('sub', String(subStep))
+      return next
+    })
   }
+  const setSub = (subStep: number) => setStep(step, subStep)
   const reset = useStudio((s) => s.reset)
   const brief = useStudio((s) => s.brief)
   const briefChoiceIssue = useStudio(s => s.briefChoiceIssue)

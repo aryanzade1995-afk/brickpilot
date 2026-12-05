@@ -9,6 +9,7 @@ import { handleRoomExperience } from './room-ai-service.mjs'
 import {handleWalkthroughLighting} from './walkthrough-lighting.mjs'
 import {handleReferenceFacades} from './reference-facades.mjs'
 import { handleExistingPlan } from './existing-plan.mjs'
+import { handleCopilotRequest } from './copilot.mjs'
 /*
  * Formstead server — serves the built SPA and proxies the image-model API
  * so the key stays server-side. Zero dependencies (Node ≥ 18, global fetch).
@@ -26,6 +27,7 @@ import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { generateBuildingWithFallback, buildingRenderHealth } from './providers/index.mjs'
+import { analyzeInspirationWithGemini, healthy as geminiHealthy } from './providers/gemini.mjs'
 import { analyzeInspiration, healthy as geminiWebHealth } from './providers/gemini-web.mjs'
 import { handleVillaRequest } from './villa-jobs.mjs'
 import { generateVillaVisualizations, validateVillaReference } from './villa-visualizations.mjs'
@@ -155,6 +157,10 @@ const server = createServer(async (req, res) => {
     return res.end()
   }
 
+  if (req.url?.startsWith('/api/copilot/')) {
+    return handleCopilotRequest(req, res, readJson)
+  }
+
   if (await handleProjectReview(req, res, readJson)) return
   if (await handleCostShareRequest(req, res, readJson)) return
   if (await handleCostResearchRequest(req, res, readJson)) return
@@ -187,6 +193,10 @@ const server = createServer(async (req, res) => {
   }
 
   if (req.method === 'GET' && req.url === '/api/inspiration/health') {
+    if (process.env.GEMINI_API_KEY) {
+      geminiHealthy().then((health) => send(res, 200, { provider: 'gemini', ...health }))
+      return
+    }
     geminiWebHealth().then((health) => send(res, 200, { provider: 'gemini-web', ...health }))
     return
   }
@@ -197,6 +207,14 @@ const server = createServer(async (req, res) => {
       if (typeof imageBase64 !== 'string' || !imageBase64 ||
         !/^image\/(png|jpeg|webp)$/.test(mimeType) || !/^[A-Za-z0-9+/=]+$/.test(imageBase64))
         return send(res, 400, { error: 'Choose a PNG, JPEG or WebP inspiration image.' })
+      if (process.env.GEMINI_API_KEY) {
+        try {
+          const preferences = await analyzeInspirationWithGemini({ imageBase64, mimeType, prompt: INSPIRATION_PROMPT })
+          return send(res, 200, { preferences })
+        } catch (error) {
+          return send(res, 502, { error: String(error?.message || error) })
+        }
+      }
       const health = await geminiWebHealth()
       if (!health.reachable) return send(res, 503, { error: `Gemini Web bridge unavailable. ${health.note}` })
       try {

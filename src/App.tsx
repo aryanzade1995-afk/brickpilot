@@ -5,6 +5,7 @@ import { useEffect } from 'react'
 import { Outlet, useLocation, useNavigation } from 'react-router-dom'
 import { SiteHeader } from './components/SiteHeader.tsx'
 import { AuthDialog } from './components/AuthDialog.tsx'
+import { VoiceCopilotWidget } from './components/copilot/VoiceCopilotWidget.tsx'
 import { useAuth } from './state/auth.ts'
 import { useDesigns } from './state/designs.ts'
 import { startAutosave } from './state/projects.ts'
@@ -49,6 +50,7 @@ export function App() {
         <Outlet />
       </main>
       {authDialogOpen && <AuthDialog />}
+      <VoiceCopilotWidget />
     </div>
   )
 }
