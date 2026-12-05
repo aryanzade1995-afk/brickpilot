@@ -5,7 +5,10 @@ dist
 output
 .env
 .env.*
-!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+server/.tts-cache
 *.log
 .DS_Store
 Thumbs.db
